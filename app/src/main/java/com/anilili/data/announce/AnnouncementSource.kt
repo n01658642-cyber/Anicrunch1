@@ -54,6 +54,9 @@ object AnnouncementSource {
         fetchFromMirror(client, json) ?: fetchFromRelays(client, json)
 
     private fun fetchFromMirror(client: OkHttpClient, json: Json): Announcement? = runCatching {
+        // Privacy: this fork never phones home to upstream Anilili announcement channels.
+        return null
+
         val request = Request.Builder()
             .url(MIRROR_URL)
             .header("Accept", "application/json")

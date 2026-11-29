@@ -133,6 +133,8 @@ object AnnouncementManager {
         checkLock.withLock { checkLocked(context, force) }
 
     private suspend fun checkLocked(context: Context, force: Boolean): Boolean {
+        // Privacy: this fork does not contact upstream Anilili announcement relays or mirrors.
+        return true
         val app = context.applicationContext
         if (!SettingsStore.announcements.value) return true
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -296,29 +298,20 @@ object AnnouncementScheduler {
     private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
     fun schedule(context: Context) {
-        WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
-            PERIODIC_NAME,
-            ExistingPeriodicWorkPolicy.UPDATE,
-            PeriodicWorkRequestBuilder<AnnouncementWorker>(1, TimeUnit.HOURS)
-                .addTag("announcements")
-                .setConstraints(network)
-                .build(),
-        )
-        checkNow(context)
+        // Privacy: never schedule upstream Anilili announcement polls. Cancel any leftover work
+        // from older installs that still had the hourly check enabled.
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(PERIODIC_NAME)
+        wm.cancelUniqueWork(NOW_NAME)
+        wm.cancelAllWorkByTag("announcements")
     }
 
     /** One check as soon as the network allows. Cheap to call: [AnnouncementManager] throttles. */
     fun checkNow(context: Context) {
-        // KEEP rather than REPLACE: a trigger that lands while the previous check is still in
-        // flight should let it finish, not restart it from the top.
-        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
-            NOW_NAME,
-            ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<AnnouncementWorker>()
-                .addTag("announcements")
-                .setConstraints(network)
-                .build(),
-        )
+        // Privacy: no network. Cancel any pending one-shot left from older builds.
+        val wm = WorkManager.getInstance(context.applicationContext)
+        wm.cancelUniqueWork(NOW_NAME)
+        wm.cancelAllWorkByTag("announcements")
     }
 }
 

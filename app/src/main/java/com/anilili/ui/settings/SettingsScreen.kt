@@ -709,9 +709,9 @@ fun SettingsScreen(
     CompiledSeparately {
     if (diagnosticsDialogVisible) {
         DiagnosticSubmissionDialog(
-            title = "Send diagnostics",
+            title = "Share diagnostics",
             introduction = "Describe the problem so the report has useful context. The app creates a " +
-                "redacted diagnostic ZIP, then you choose where to send it with Android's share sheet.",
+                "redacted diagnostic ZIP on this device only. Nothing is uploaded automatically — you choose in the share sheet.",
             descriptionRequired = true,
             sending = diagnosticsBusy,
             errorMessage = diagnosticsError,
@@ -3257,9 +3257,9 @@ fun SettingsScreen(
                         onClick = { UpdateManager.check(context, manual = true) },
                     )
                 }
-                item(key = "Send diagnostics") {
+                item(key = "Share diagnostics") {
                     MidnightSettingRow(
-                        title = "Send diagnostics",
+                        title = "Share diagnostics",
                         description = "Creates a redacted debugging ZIP and lets you send it",
                         enabled = !diagnosticsBusy,
                         busy = diagnosticsBusy,

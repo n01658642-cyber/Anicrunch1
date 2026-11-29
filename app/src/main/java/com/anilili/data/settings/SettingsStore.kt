@@ -2065,7 +2065,7 @@ object SettingsStore {
         _showEpisodeThumbPlayButton.value = prefs[SHOW_EPISODE_THUMB_PLAY_BUTTON] ?: true
         _showPlayerSeriesLogo.value = prefs[SHOW_PLAYER_SERIES_LOGO] ?: true
         _releaseNotifications.value = prefs[RELEASE_NOTIFICATIONS] ?: true
-        _announcements.value = prefs[ANNOUNCEMENTS] ?: true
+        _announcements.value = prefs[ANNOUNCEMENTS] ?: false
         _syncSavedToAniList.value = prefs[SYNC_SAVED_TO_ANILIST] ?: true
         _autoSkipIntroOutro.value = prefs[AUTO_SKIP_INTRO_OUTRO] ?: false
         _autoSkipFiller.value = prefs[AUTO_SKIP_FILLER] ?: false

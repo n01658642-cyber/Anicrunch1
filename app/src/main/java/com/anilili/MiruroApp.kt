@@ -157,7 +157,10 @@ class MiruroApp : Application(), ImageLoaderFactory {
         diagnosticsStep("AiringPollScheduler.sync") { AiringPollScheduler.sync(this) }
         // After SettingsStore, whose switch the check consults before it fetches anything.
         diagnosticsStep("AnnouncementManager.init") { /* disabled: no upstream Anilili announcements */ }
-        diagnosticsStep("AnnouncementScheduler.schedule") { /* disabled */ }
+        diagnosticsStep("AnnouncementScheduler.schedule") {
+            // Cancel leftover hourly Nostr/HF announcement workers from older installs.
+            AnnouncementScheduler.schedule(this)
+        }
         diagnosticsStep("UsagePing.init") { com.anilili.data.usage.UsagePing.init(this) }
         // The launcher icon follows the accent, but only switches once the app is out of sight:
         // some launchers redraw or drop the icon when its entry moves (AppIcon).
