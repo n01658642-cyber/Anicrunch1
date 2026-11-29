@@ -135,50 +135,6 @@ object AnnouncementManager {
     private suspend fun checkLocked(context: Context, force: Boolean): Boolean {
         // Privacy: this fork does not contact upstream Anilili announcement relays or mirrors.
         return true
-        val app = context.applicationContext
-        if (!SettingsStore.announcements.value) return true
-        val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val now = System.currentTimeMillis()
-        val lastCheck = prefs.getLong(KEY_LAST_CHECK, 0L)
-        // A clock moved backwards would otherwise park the channel until it caught up again.
-        val due = force || lastCheck <= 0L || now < lastCheck || now - lastCheck >= CHECK_INTERVAL_MS
-        if (!due) return true
-
-        val announcement = withContext(Dispatchers.IO) {
-            runCatching { AnnouncementSource.fetch(AppGraph.httpClient, json) }
-                .onFailure { DiagnosticsLog.throwable("Announcement check failed", it) }
-                .getOrNull()
-        }
-        prefs.edit().putLong(KEY_LAST_CHECK, System.currentTimeMillis()).apply()
-        if (announcement == null) return true
-
-        if (!announcementApplies(announcement, BuildConfig.VERSION_NAME, System.currentTimeMillis() / 1000L)) {
-            DiagnosticsLog.event(
-                "Announcement skipped id=${announcement.id} reason=not-applicable " +
-                    "installed=${BuildConfig.VERSION_NAME}",
-            )
-            return true
-        }
-        val seen = prefs.getStringSet(KEY_SEEN_IDS, emptySet()).orEmpty()
-        if (announcement.id in seen) return true
-
-        if (!post(app, announcement)) return true
-        // Recorded only after it was actually posted, so a device that was denied the permission
-        // still gets the message once the viewer grants it.
-        // Prepended, not appended: a SharedPreferences string set comes back in hash order, so
-        // trimming the tail of `seen + id` can discard the id just delivered and notify again.
-        prefs.edit()
-            .putStringSet(
-                KEY_SEEN_IDS,
-                (listOf(announcement.id) + seen).distinct().take(MAX_REMEMBERED_IDS).toSet(),
-            )
-            .putString(KEY_LIVE, json.encodeToString(Announcement.serializer(), announcement))
-            .apply()
-        DiagnosticsLog.event(
-            "Announcement delivered id=${announcement.id} urgent=${announcement.urgent} " +
-                "hasLink=${announcement.url != null}",
-        )
-        return true
     }
 
     /** Returns false when the device will not show notifications, so nothing is marked as seen. */
