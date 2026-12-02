@@ -785,6 +785,28 @@ object BulkEpisodeDownloads {
     private const val BETWEEN_EPISODES_MS = 1_200L
 
     /**
+     * Among servers that fit the requested resolution, take the lowest estimated byte cost.
+     * Falls back to the first non-fitting server when nothing matched quality.
+     */
+    private fun pickSmallestQualityFit(
+        fits: List<Pair<ResolvedDownload, Long>>,
+        passedOver: List<ResolvedDownload>,
+        item: PendingDownload,
+    ): ResolvedDownload {
+        if (fits.isNotEmpty()) {
+            val best = fits.minBy { it.second }
+            val others = fits.map { "${it.first.metadata.provider}=${it.second}" }
+            DiagnosticsLog.event(
+                "Episode download picked smallest ${item.quality.label} " +
+                    "id=${item.downloadId} provider=${best.first.metadata.provider} " +
+                    "bytes=${best.second} candidates=${others.joinToString(";")}",
+            )
+            return best.first
+        }
+        return passedOver.first()
+    }
+
+    /**
      * How many servers past the first one episode may try for the requested rendition, and for how
      * long. Both well inside [EPISODE_TURN_TIMEOUT_MS]: a larger file on time beats the right size
      * never, and the first server's URL is ageing the whole while.
