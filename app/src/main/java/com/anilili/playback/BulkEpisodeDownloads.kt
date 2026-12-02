@@ -625,6 +625,8 @@ object BulkEpisodeDownloads {
         // have got with no search at all, and it is still the answer when nothing better turns up —
         // the wrong size beats no file.
         val passedOver = mutableListOf<ResolvedDownload>()
+        // Quality matches with an estimated byte cost — pick the smallest after the walk.
+        val qualityFits = mutableListOf<Pair<ResolvedDownload, Long>>()
         val qualityDeadline = System.currentTimeMillis() + QUALITY_SEARCH_BUDGET_MS
         val hardSubsOnly = HardSubDownloads.appliesTo(item.hardSubsOnly, item.category)
         val excludedSources = if (hardSubsOnly) HardSubDownloads.excludedSources(item.catalog) else emptySet()
@@ -640,6 +642,9 @@ object BulkEpisodeDownloads {
                 excludedSources = excludedSources,
             )
             val resolved = resolution.resolved ?: run {
+                if (qualityFits.isNotEmpty()) {
+                    return pickSmallestQualityFit(qualityFits, passedOver, item)
+                }
                 passedOver.firstOrNull()?.let { held ->
                     DiagnosticsLog.event(
                         "Episode download found no server with ${item.quality.label} " +
@@ -718,29 +723,31 @@ object BulkEpisodeDownloads {
                     stream,
                     resolved.sources.streams,
                 )
-                // Only a ladder that was actually read and fits is worth switching to. An unreadable
-                // one is passed over too: on a Galaxy S25 the walk took bee (its CDN 403'd the probe
-                // and then the download) and then xfdm (a bare file declaring no height), while the
-                // dialog's check — which skips unknowns — had already found hop with 720p.
+                // Collect every server that actually delivers the requested resolution, then pick
+                // the smallest estimated file. First-fit alone ignored cheaper mirrors.
                 if (offered.isNotEmpty() && fitsQuality(offered, item.quality)) {
-                    if (passedOver.isNotEmpty()) {
-                        DiagnosticsLog.event(
-                            "Episode download switched server for ${item.quality.label} " +
-                                "id=${item.downloadId} from=${passedOver.first().metadata.provider} " +
-                                "to=${resolved.provider} offered=$offered",
-                        )
-                    }
-                    return download
+                    val height = deliveredHeight(offered, item.quality)
+                    val probed = StreamSizeProbe.estimatedBytes(context, stream)
+                    val bytes = probed
+                        ?: height?.let { DownloadStorage.estimatedEpisodeBytes(it) }
+                        ?: Long.MAX_VALUE / 4
+                    qualityFits += download to bytes
+                    DiagnosticsLog.event(
+                        "Episode download quality fit id=${item.downloadId} " +
+                            "provider=${resolved.provider} offered=$offered " +
+                            "bytes=${if (bytes < Long.MAX_VALUE / 4) bytes else "unknown"}",
+                    )
+                } else {
+                    passedOver += download
+                    DiagnosticsLog.event(
+                        "Episode download server misses ${item.quality.label} id=${item.downloadId} " +
+                            "provider=${resolved.provider} offered=$offered",
+                    )
                 }
-                passedOver += download
-                DiagnosticsLog.event(
-                    "Episode download server misses ${item.quality.label} id=${item.downloadId} " +
-                        "provider=${resolved.provider} offered=$offered",
-                )
-                if (passedOver.size > MAX_QUALITY_ALTERNATIVES ||
+                val outOfBudget = qualityFits.size + passedOver.size > MAX_QUALITY_ALTERNATIVES ||
                     System.currentTimeMillis() > qualityDeadline
-                ) {
-                    return passedOver.first()
+                if (outOfBudget) {
+                    return pickSmallestQualityFit(qualityFits, passedOver, item)
                 }
             }
             // Resolved provider returned only embeds / un-downloadable streams.
@@ -782,7 +789,7 @@ object BulkEpisodeDownloads {
      * long. Both well inside [EPISODE_TURN_TIMEOUT_MS]: a larger file on time beats the right size
      * never, and the first server's URL is ageing the whole while.
      */
-    private const val MAX_QUALITY_ALTERNATIVES = 4
+    private const val MAX_QUALITY_ALTERNATIVES = 8
     private const val QUALITY_SEARCH_BUDGET_MS = 90_000L
 
     /** How long one episode may hold the queue before it is written off and the next one starts. */

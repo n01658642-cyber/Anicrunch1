@@ -254,7 +254,7 @@ fun CrDetailScreen(
                             }
                             Spacer(Modifier.height(8.dp))
                             Text(
-                                "Downloads use ${downloadQuality.label} · smallest stream at that quality across servers",
+                                "Downloads use ${downloadQuality.label} · checks servers and picks the lowest estimated size at that quality",
                                 color = CrColors.TextMuted,
                                 fontSize = 12.sp,
                             )
