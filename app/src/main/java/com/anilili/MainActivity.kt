@@ -66,6 +66,7 @@ import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.Search
@@ -221,6 +222,7 @@ import com.anilili.ui.home.HomeScreen
 import com.anilili.ui.crunchyroll.CrMyListsScreen
 import com.anilili.ui.crunchyroll.CrDetailScreen
 import com.anilili.ui.crunchyroll.CrBrowseScreen
+import com.anilili.ui.cinema.MoviesTvScreen
 import com.anilili.ui.crunchyroll.CrHomeScreen
 import com.anilili.ui.crunchyroll.CrDownloadsScreen
 import com.anilili.ui.crunchyroll.CrSimulcastsScreen
@@ -675,6 +677,7 @@ private enum class Tab(
     val icon: ImageVector,
 ) {
     HOME(Routes.HOME, "Home", "Inicio", Icons.Default.Home),
+    CINEMA(Routes.CINEMA, "Movies", "Películas", Icons.Default.Movie),
     SEARCH(Routes.SEARCH, "Search", "Buscar", Icons.Default.Search),
     SCHEDULE(Routes.SCHEDULE, "Schedule", "Calendario", Icons.Default.DateRange),
     // "My List" rather than "Library", because that is already what the rest of the app calls it:
@@ -704,9 +707,9 @@ private enum class Tab(
  * Schedule is not here: it belongs to Home, whose top bar is where it sits. Five destinations is
  * what the icon-only bar holds with comfortable touch targets on narrow phones.
  */
-private val phoneTabsClassic = listOf(Tab.HOME, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE, Tab.SETTINGS)
+private val phoneTabsClassic = listOf(Tab.HOME, Tab.CINEMA, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE)
 /** Crunchyroll mobile order: Home, My Lists, Browse, Simulcasts, Account. */
-private val phoneTabsCrunchyroll = listOf(Tab.HOME, Tab.MORE, Tab.SEARCH, Tab.SCHEDULE, Tab.SETTINGS)
+private val phoneTabsCrunchyroll = listOf(Tab.HOME, Tab.MORE, Tab.CINEMA, Tab.SEARCH, Tab.SETTINGS)
 
 private fun phoneTabsFor(shell: UiShellMode): List<Tab> =
     if (shell == UiShellMode.CRUNCHYROLL) phoneTabsCrunchyroll else phoneTabsClassic
@@ -716,6 +719,7 @@ private fun Tab.shellLabel(shell: UiShellMode, language: MenuLanguage): String {
     if (shell != UiShellMode.CRUNCHYROLL) return label(language)
     return when (this) {
         Tab.HOME -> if (language.usesSpanish()) "Inicio" else "Home"
+        Tab.CINEMA -> if (language.usesSpanish()) "Cine" else "Movies"
         Tab.MORE -> if (language.usesSpanish()) "Mis listas" else "My Lists"
         Tab.SEARCH -> if (language.usesSpanish()) "Explorar" else "Browse"
         Tab.SCHEDULE -> if (language.usesSpanish()) "Simulcasts" else "Simulcasts"
@@ -1862,6 +1866,26 @@ private fun AppNavHost(
                         tvRefreshRequest = tvHomeRefresh,
                     )
                 }
+            }
+            composable(Routes.CINEMA) {
+                LaunchedEffect(Unit) { DiagnosticsLog.event("Route CINEMA content entered") }
+                MoviesTvScreen(
+                    onTitleClick = { id -> nav.navigate(Routes.detail(id)) },
+                    onPlay = { id ->
+                        val saved = com.anilili.data.library.LibraryStore.historyFor(id)
+                        if (saved != null) nav.navigate(resumeRoute(context, id, saved.provider, saved.category, saved.episodeLabel))
+                        else nav.navigate(
+                            resumeRoute(
+                                context,
+                                id,
+                                "auto",
+                                if (com.anilili.data.settings.SettingsStore.preferDub.value) "dub" else "sub",
+                                "1",
+                            ),
+                        )
+                    },
+                    onOpenDownloads = { nav.navigateTab(Routes.DOWNLOADS) },
+                )
             }
             composable(Routes.NOTIFICATIONS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route NOTIFICATIONS content entered") }

@@ -862,6 +862,21 @@ class MiruroRepository(
     suspend fun movies(page: Int = 1, force: Boolean = false): MediaPage = mediaPage("movies:$page", COLLECTION_TTL, force) {
         aniList.collection("POPULARITY_DESC", format = "MOVIE", page = page, perPage = 30, hideAdult = hideAdult)
     }
+
+    /** Popular long-form TV anime (Netflix-style "Series" row). */
+    suspend fun series(page: Int = 1, force: Boolean = false): MediaPage = mediaPage("series:$page", COLLECTION_TTL, force) {
+        aniList.collection("POPULARITY_DESC", format = "TV", page = page, perPage = 30, hideAdult = hideAdult)
+    }
+
+    /** Highest-rated theatrical / movie-format anime. */
+    suspend fun topMovies(page: Int = 1, force: Boolean = false): MediaPage = mediaPage("topMovies:$page", COLLECTION_TTL, force) {
+        aniList.collection("SCORE_DESC", format = "MOVIE", page = page, perPage = 30, hideAdult = hideAdult)
+    }
+
+    /** Original net animations — closest AniList match to "web series". */
+    suspend fun webSeries(page: Int = 1, force: Boolean = false): MediaPage = mediaPage("webSeries:$page", COLLECTION_TTL, force) {
+        aniList.collection("POPULARITY_DESC", format = "ONA", page = page, perPage = 30, hideAdult = hideAdult)
+    }
     suspend fun music(page: Int = 1, force: Boolean = false): MediaPage = mediaPage("music:$page", COLLECTION_TTL, force) {
         aniList.collection("POPULARITY_DESC", format = "MUSIC", page = page, perPage = 30, hideAdult = hideAdult)
     }
