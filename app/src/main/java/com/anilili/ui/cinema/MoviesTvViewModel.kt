@@ -41,11 +41,11 @@ class MoviesTvViewModel : ViewModel() {
             if (force && _state.value is UiState.Success) _refreshing.value = true
             else if (_state.value !is UiState.Success) _state.value = UiState.Loading
             runCatching {
-                val movies = async { repo.movies(force = force).media }
-                val series = async { repo.series(force = force).media }
-                val web = async { repo.webSeries(force = force).media }
-                val top = async { repo.topMovies(force = force).media }
-                val trend = async { repo.trending(force = force).media }
+                val movies = async { repo.movies(force = force).items }
+                val series = async { repo.series(force = force).items }
+                val web = async { repo.webSeries(force = force).items }
+                val top = async { repo.topMovies(force = force).items }
+                val trend = async { repo.trending(force = force).items }
                 val m = movies.await()
                 val s = series.await()
                 val w = web.await()
