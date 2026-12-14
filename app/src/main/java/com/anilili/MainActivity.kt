@@ -223,6 +223,8 @@ import com.anilili.ui.crunchyroll.CrMyListsScreen
 import com.anilili.ui.crunchyroll.CrDetailScreen
 import com.anilili.ui.crunchyroll.CrBrowseScreen
 import com.anilili.ui.cinema.MoviesTvScreen
+import com.anilili.ui.harrypotter.HarryPotterScreen
+import com.anilili.ui.harrypotter.LocalFilePlayerScreen
 import com.anilili.ui.crunchyroll.CrHomeScreen
 import com.anilili.ui.crunchyroll.CrDownloadsScreen
 import com.anilili.ui.crunchyroll.CrSimulcastsScreen
@@ -1885,7 +1887,38 @@ private fun AppNavHost(
                         )
                     },
                     onOpenDownloads = { nav.navigateTab(Routes.DOWNLOADS) },
+                    onHarryPotterClick = { nav.navigate(Routes.HARRY_POTTER) { launchSingleTop = true } },
                 )
+            }
+            composable(Routes.HARRY_POTTER) {
+                LaunchedEffect(Unit) { DiagnosticsLog.event("Route HARRY_POTTER entered") }
+                HarryPotterScreen(
+                    onBack = { nav.popBackStack() },
+                    onPlayLocal = { title, uri ->
+                        nav.navigate(Routes.localPlay(title, uri.toString())) { launchSingleTop = true }
+                    },
+                )
+            }
+            composable(
+                route = Routes.LOCAL_PLAY,
+                arguments = listOf(
+                    navArgument("title") { type = NavType.StringType; defaultValue = "Video" },
+                    navArgument("uri") { type = NavType.StringType },
+                ),
+            ) { entry ->
+                LaunchedEffect(Unit) { DiagnosticsLog.event("Route LOCAL_PLAY entered") }
+                val title = entry.arguments?.getString("title") ?: "Video"
+                val uriStr = entry.arguments?.getString("uri").orEmpty()
+                val uri = runCatching { android.net.Uri.parse(uriStr) }.getOrNull()
+                if (uri == null || uriStr.isBlank()) {
+                    LaunchedEffect(Unit) { nav.popBackStack() }
+                } else {
+                    LocalFilePlayerScreen(
+                        title = title,
+                        uri = uri,
+                        onBack = { nav.popBackStack() },
+                    )
+                }
             }
             composable(Routes.NOTIFICATIONS) {
                 LaunchedEffect(Unit) { DiagnosticsLog.event("Route NOTIFICATIONS content entered") }

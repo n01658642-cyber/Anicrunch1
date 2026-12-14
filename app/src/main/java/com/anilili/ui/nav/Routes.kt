@@ -12,6 +12,8 @@ object Routes {
     const val MORE = "more"
     const val DOWNLOADS = "downloads"
     const val CINEMA = "cinema"
+    const val HARRY_POTTER = "harry_potter"
+    const val LOCAL_PLAY = "local_play?title={title}&uri={uri}"
     const val SETTINGS = "settings"
 
     /** Top-level destinations that show the bottom navigation bar. */
@@ -20,6 +22,10 @@ object Routes {
     const val NOTIFICATIONS = "notifications"
     const val DOWNLOAD = "download/{downloadId}"
     fun download(downloadId: String) = "download/${Uri.encode(downloadId)}"
+
+    /** Plays a viewer-chosen local/content URI (personal files only). */
+    fun localPlay(title: String, uri: String) =
+        "local_play?title=${Uri.encode(title)}&uri=${Uri.encode(uri)}"
 
     const val DETAIL = "detail/{id}"
 
@@ -59,7 +65,7 @@ object Routes {
      * for a second or two without the user having left the player.
      */
     fun hostsPlayer(route: String?): Boolean =
-        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD))
+        route != null && (route == tabRoute(WATCH) || route == tabRoute(DOWNLOAD) || route?.startsWith("local_play") == true)
 
     /**
      * Home is the graph start destination. Restoring state while returning to it can resurrect a

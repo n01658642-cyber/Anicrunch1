@@ -60,6 +60,7 @@ fun MoviesTvScreen(
     onTitleClick: (Int) -> Unit,
     onPlay: (Int) -> Unit,
     onOpenDownloads: () -> Unit = {},
+    onHarryPotterClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     vm: MoviesTvViewModel = viewModel(),
 ) {
@@ -103,6 +104,14 @@ fun MoviesTvScreen(
                             onOpenDownloads = onOpenDownloads,
                             refreshing = refreshing,
                         )
+                    }
+                    item {
+                        androidx.compose.material3.TextButton(
+                            onClick = onHarryPotterClick,
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                        ) {
+                            Text("✦  Wizarding World · Harry Potter collection", color = Color(0xFFD4AF37))
+                        }
                     }
                     item {
                         data.featured?.let { featured ->
