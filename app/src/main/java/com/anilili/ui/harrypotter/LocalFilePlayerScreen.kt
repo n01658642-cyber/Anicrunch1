@@ -2,6 +2,8 @@ package com.anilili.ui.harrypotter
 
 import android.app.Activity
 import android.content.pm.ActivityInfo
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -64,12 +66,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.C
+import androidx.media3.common.TrackGroup
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
@@ -98,11 +102,34 @@ fun LocalFilePlayerScreen(
     var currentUri by remember(uri) { mutableStateOf(uri) }
     var currentTitle by remember(title) { mutableStateOf(title) }
 
+    val trackSelector = remember {
+        DefaultTrackSelector(context).apply {
+            parameters = buildUponParameters()
+                // Do not hide audio tracks that are slightly above device caps (common on multi-audio MKVs).
+                .setExceedRendererCapabilitiesIfNecessary(true)
+                .setExceedVideoConstraintsIfNecessary(true)
+                                                .setSelectUndeterminedTextLanguage(true)
+                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                .build()
+        }
+    }
+
     val player = remember {
-        ExoPlayer.Builder(context).build()
+        ExoPlayer.Builder(context)
+            .setTrackSelector(trackSelector)
+            .build()
     }
 
     LaunchedEffect(currentUri) {
+        // Clear prior audio/text overrides so a new file can surface every track.
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+            .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+            .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            .setExceedRendererCapabilitiesIfNecessary(true)
+            .build()
         player.setMediaItem(MediaItem.fromUri(currentUri))
         player.prepare()
         player.playWhenReady = true
@@ -126,8 +153,14 @@ fun LocalFilePlayerScreen(
 
     fun refreshTracks() {
         val tracks = player.currentTracks
-        audioChoices = collectTracks(tracks, C.TRACK_TYPE_AUDIO)
-        textChoices = collectTracks(tracks, C.TRACK_TYPE_TEXT)
+        audioChoices = collectTracks(tracks, C.TRACK_TYPE_AUDIO, preferSupportedOnly = false)
+        textChoices = collectTracks(tracks, C.TRACK_TYPE_TEXT, preferSupportedOnly = false)
+        // If ExoPlayer still only reports one audio while the container has more, list from MediaExtractor
+        // so the viewer can see them; selection still maps to ExoPlayer groups by order.
+        val extracted = extractAudioTrackLabels(context, currentUri)
+        if (extracted.size > audioChoices.size) {
+            audioChoices = mergeExtractorAudioLabels(audioChoices, extracted, tracks)
+        }
     }
 
     fun loadFileInfo(u: Uri) {
@@ -273,19 +306,41 @@ fun LocalFilePlayerScreen(
 
     fun selectTrack(type: Int, choice: TrackChoice?) {
         val params = player.trackSelectionParameters.buildUpon()
-        params.clearOverridesOfType(type)
-        if (choice != null) {
-            val group = player.currentTracks.groups.getOrNull(choice.groupIndex) ?: return
-            params.setOverrideForType(
-                TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex),
-            )
-        } else if (type == C.TRACK_TYPE_TEXT) {
-            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            .clearOverridesOfType(type)
+        if (choice == null) {
+            if (type == C.TRACK_TYPE_TEXT) {
+                params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            }
+            player.trackSelectionParameters = params.build()
+            refreshTracks()
+            return
         }
-        if (type == C.TRACK_TYPE_TEXT && choice != null) {
-            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        val groups = player.currentTracks.groups
+        val group = groups.getOrNull(choice.groupIndex)
+        if (group == null || group.type != type) {
+            // Fall back: pick the Nth group of this type (MediaExtractor merge uses audio-order index).
+            val ofType = groups.mapIndexedNotNull { idx, g -> if (g.type == type) idx else null }
+            val gi = ofType.getOrNull(choice.trackIndex) ?: ofType.getOrNull(choice.groupIndex)
+            if (gi != null) {
+                val g = groups[gi]
+                params
+                    .setTrackTypeDisabled(type, false)
+                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
+                player.trackSelectionParameters = params.build()
+            }
+            refreshTracks()
+            return
         }
+        params
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
         player.trackSelectionParameters = params.build()
+        // Also apply on the selector so the next prepare keeps the choice.
+        trackSelector.parameters = trackSelector.buildUponParameters()
+            .clearOverridesOfType(type)
+            .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
+            .build()
         refreshTracks()
     }
 
@@ -421,7 +476,7 @@ fun LocalFilePlayerScreen(
 
     if (showAudio) {
         TrackPickerDialog(
-            title = "Audio track",
+            title = "Audio tracks (${audioChoices.size})",
             choices = audioChoices,
             allowOff = false,
             onPick = { choice ->
@@ -527,28 +582,103 @@ private fun TrackPickerDialog(
     )
 }
 
-private fun collectTracks(tracks: Tracks, type: Int): List<TrackChoice> {
+private fun collectTracks(
+    tracks: Tracks,
+    type: Int,
+    preferSupportedOnly: Boolean,
+): List<TrackChoice> {
     val out = mutableListOf<TrackChoice>()
     tracks.groups.forEachIndexed { gi, group ->
         if (group.type != type) return@forEachIndexed
         for (ti in 0 until group.length) {
-            if (!group.isTrackSupported(ti)) continue
+            // Multi-audio MKVs often mark secondary tracks as "unsupported" on some devices;
+            // still list them so the viewer can try switching.
+            if (preferSupportedOnly && !group.isTrackSupported(ti)) continue
             val format = group.getTrackFormat(ti)
-            val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+            val lang = format.language?.takeIf { it.isNotBlank() }
             val label = format.label?.takeIf { it.isNotBlank() }
             val codecs = format.sampleMimeType?.substringAfter('/')
-            val name = listOfNotNull(label, lang, codecs, "Track ${out.size + 1}")
-                .distinct()
-                .joinToString(" · ")
+            val channels = format.channelCount.takeIf { it > 0 }?.let { "${it}ch" }
+            val bitrate = format.bitrate.takeIf { it > 0 }?.let { "${it / 1000}kbps" }
+            val name = listOfNotNull(
+                label,
+                lang,
+                channels,
+                bitrate,
+                codecs,
+                "Track ${out.size + 1}",
+            ).distinct().joinToString(" · ")
             out += TrackChoice(
                 groupIndex = gi,
                 trackIndex = ti,
                 label = name,
-                selected = group.isTrackSelected(ti),
+                selected = group.isSelected && group.isTrackSelected(ti),
             )
         }
     }
     return out
+}
+
+/**
+ * Reads every audio stream from the container via [MediaExtractor], independent of ExoPlayer's
+ * renderer capabilities. Used when ExoPlayer under-reports multi-audio files.
+ */
+private fun extractAudioTrackLabels(context: android.content.Context, uri: Uri): List<String> {
+    val out = mutableListOf<String>()
+    val extractor = MediaExtractor()
+    try {
+        extractor.setDataSource(context, uri, null)
+        for (i in 0 until extractor.trackCount) {
+            val format = extractor.getTrackFormat(i)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
+            if (!mime.startsWith("audio/")) continue
+            val lang = format.getString(MediaFormat.KEY_LANGUAGE)?.takeIf { it.isNotBlank() }
+            val channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                "${format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)}ch"
+            } else null
+            val sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                "${format.getInteger(MediaFormat.KEY_SAMPLE_RATE) / 1000}kHz"
+            } else null
+            val codec = mime.substringAfter('/')
+            out += listOfNotNull(
+                lang,
+                channels,
+                sampleRate,
+                codec,
+                "Audio ${out.size + 1}",
+            ).distinct().joinToString(" · ")
+        }
+    } catch (_: Exception) {
+        // Keep ExoPlayer-only list.
+    } finally {
+        runCatching { extractor.release() }
+    }
+    return out
+}
+
+/**
+ * Prefer ExoPlayer groups for selection indices; pad labels from MediaExtractor when it finds more.
+ */
+private fun mergeExtractorAudioLabels(
+    exoChoices: List<TrackChoice>,
+    extracted: List<String>,
+    tracks: Tracks,
+): List<TrackChoice> {
+    val audioGroupIndexes = tracks.groups.mapIndexedNotNull { idx, g ->
+        if (g.type == C.TRACK_TYPE_AUDIO) idx else null
+    }
+    if (audioGroupIndexes.isEmpty() && extracted.isEmpty()) return exoChoices
+    // One TrackChoice per container audio stream, mapped onto ExoPlayer audio groups in order.
+    return extracted.mapIndexed { i, label ->
+        val gi = audioGroupIndexes.getOrNull(i) ?: audioGroupIndexes.lastOrNull() ?: 0
+        val existing = exoChoices.getOrNull(i)
+        TrackChoice(
+            groupIndex = existing?.groupIndex ?: gi,
+            trackIndex = existing?.trackIndex ?: 0,
+            label = if (existing != null && !existing.label.startsWith("Track ")) existing.label else label,
+            selected = existing?.selected == true,
+        )
+    }.ifEmpty { exoChoices }
 }
 
 private fun guessSubtitleMime(uri: Uri): String {
