@@ -1,6 +1,6 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-
 package com.anilili.ui.harrypotter
+
+import androidx.compose.material3.ExperimentalMaterial3Api
 
 
 import android.content.Intent
@@ -73,7 +73,6 @@ private val Accent = Color(0xFFFF2E63)
 private val Gold = Color(0xFFD4AF37)
 private val Mute = Color(0xFF9AA3B5)
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HarryPotterScreen(
     onBack: () -> Unit,
@@ -343,6 +342,7 @@ private fun DownloadCard(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FilmDetailSheet(
     film: HarryPotterTitle,
