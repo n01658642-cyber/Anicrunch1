@@ -86,6 +86,10 @@ private data class TrackChoice(
     val trackIndex: Int,
     val label: String,
     val selected: Boolean,
+    /** ISO language from the container when known (hi, eng, …). */
+    val language: String? = null,
+    /** 0-based index among audio/text groups only. */
+    val ordinal: Int = 0,
 )
 
 /**
@@ -108,10 +112,12 @@ fun LocalFilePlayerScreen(
     val trackSelector = remember {
         DefaultTrackSelector(context).apply {
             parameters = buildUponParameters()
-                // Do not hide audio tracks that are slightly above device caps (common on multi-audio MKVs).
                 .setExceedRendererCapabilitiesIfNecessary(true)
                 .setExceedVideoConstraintsIfNecessary(true)
-                                                .setSelectUndeterminedTextLanguage(true)
+                .setSelectUndeterminedTextLanguage(true)
+                .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                .setAllowAudioMixedSampleRateAdaptiveness(true)
+                .setAllowAudioMixedChannelCountAdaptiveness(true)
                 .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                 .build()
@@ -119,7 +125,13 @@ fun LocalFilePlayerScreen(
     }
 
     val player = remember {
+        val renderers = androidx.media3.exoplayer.DefaultRenderersFactory(context)
+            .setEnableDecoderFallback(true)
+            .setExtensionRendererMode(
+                androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
+            )
         ExoPlayer.Builder(context)
+            .setRenderersFactory(renderers)
             .setTrackSelector(trackSelector)
             .build()
     }
@@ -156,14 +168,10 @@ fun LocalFilePlayerScreen(
 
     fun refreshTracks() {
         val tracks = player.currentTracks
-        audioChoices = collectTracks(tracks, C.TRACK_TYPE_AUDIO, preferSupportedOnly = false)
-        textChoices = collectTracks(tracks, C.TRACK_TYPE_TEXT, preferSupportedOnly = false)
-        // If ExoPlayer still only reports one audio while the container has more, list from MediaExtractor
-        // so the viewer can see them; selection still maps to ExoPlayer groups by order.
         val extracted = extractAudioTrackLabels(context, currentUri)
-        if (extracted.size > audioChoices.size) {
-            audioChoices = mergeExtractorAudioLabels(audioChoices, extracted, tracks)
-        }
+        val collected = collectTracks(tracks, C.TRACK_TYPE_AUDIO, preferSupportedOnly = false)
+        audioChoices = mergeExtractorAudioLabels(collected, extracted, tracks)
+        textChoices = collectTracks(tracks, C.TRACK_TYPE_TEXT, preferSupportedOnly = false)
     }
 
     fun loadFileInfo(u: Uri) {
@@ -326,57 +334,68 @@ fun LocalFilePlayerScreen(
 
     fun selectTrack(type: Int, choice: TrackChoice?) {
         val pos = player.currentPosition.coerceAtLeast(0L)
-        val shouldPlay = true // Always resume after a track change (matches anime player behavior)
 
-        val typeGroups = player.currentTracks.groups.mapIndexedNotNull { idx, g ->
-            if (g.type == type) idx to g else null
+        if (choice == null) {
+            if (type == C.TRACK_TYPE_TEXT) {
+                val p = trackSelector.buildUponParameters()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                    .build()
+                trackSelector.parameters = p
+                player.trackSelectionParameters = p
+            }
+            player.seekTo(pos)
+            player.playWhenReady = true
+            player.play()
+            refreshTracks()
+            return
         }
 
-        val builder = trackSelector.buildUponParameters()
+        // Re-read live groups — never trust a stale index after merges.
+        val live = player.currentTracks.groups.mapIndexedNotNull { idx, g ->
+            if (g.type == type) Triple(idx, g, g.mediaTrackGroup) else null
+        }
+        if (live.isEmpty()) return
+
+        val picked = live.firstOrNull { it.first == choice.groupIndex }
+            ?: live.getOrNull(choice.ordinal)
+            ?: live.getOrNull(choice.trackIndex)
+            ?: live.first()
+
+        val groupIndex = picked.first
+        val group = picked.second
+        val mediaGroup = picked.third
+        val trackIdx = choice.trackIndex.coerceIn(0, (group.length - 1).coerceAtLeast(0))
+        val format = runCatching { group.getTrackFormat(trackIdx) }.getOrNull()
+        val lang = format?.language?.takeIf { it.isNotBlank() }
+            ?: choice.language?.takeIf { it.isNotBlank() }
+
+        var builder = trackSelector.buildUponParameters()
             .clearOverridesOfType(type)
             .setExceedRendererCapabilitiesIfNecessary(true)
+            .setAllowAudioMixedMimeTypeAdaptiveness(true)
+            .setAllowAudioMixedSampleRateAdaptiveness(true)
+            .setAllowAudioMixedChannelCountAdaptiveness(true)
             .setTrackTypeDisabled(type, false)
+            .setOverrideForType(TrackSelectionOverride(mediaGroup, trackIdx))
 
-        when {
-            choice == null && type == C.TRACK_TYPE_TEXT -> {
-                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            }
-            choice != null && typeGroups.isNotEmpty() -> {
-                // Resolve the Nth audio/text group. MediaExtractor labels are ordered the same way.
-                val byGroup = typeGroups.indexOfFirst { it.first == choice.groupIndex }
-                val ordered = when {
-                    byGroup >= 0 -> byGroup
-                    choice.trackIndex in typeGroups.indices -> choice.trackIndex
-                    choice.groupIndex in typeGroups.indices -> choice.groupIndex
-                    else -> 0
-                }.coerceIn(0, typeGroups.lastIndex)
-
-                val (gi, group) = typeGroups[ordered]
-                val trackIdx = choice.trackIndex.coerceIn(0, (group.length - 1).coerceAtLeast(0))
-
-                // Prefer a supported track index inside the group; fall back to 0.
-                val safeIdx = when {
-                    group.isTrackSupported(trackIdx) -> trackIdx
-                    group.length > 0 && group.isTrackSupported(0) -> 0
-                    else -> trackIdx
-                }
-
-                builder.setOverrideForType(
-                    TrackSelectionOverride(group.mediaTrackGroup, safeIdx),
-                )
-            }
+        // Language preference helps when overrides are ignored on some OEM builds.
+        if (type == C.TRACK_TYPE_AUDIO && !lang.isNullOrBlank()) {
+            builder = builder.setPreferredAudioLanguage(lang)
+        }
+        if (type == C.TRACK_TYPE_TEXT && !lang.isNullOrBlank()) {
+            builder = builder.setPreferredTextLanguage(lang)
         }
 
         val params = builder.build()
         trackSelector.parameters = params
         player.trackSelectionParameters = params
 
-        // Track switches can briefly stall renderers — re-seek and force play so we don't sit on a black frame.
+        // Nudge the timeline so the audio renderer rebinds to the new track.
+        val nudge = if (pos > 500) pos - 50 else pos + 50
+        player.seekTo(nudge.coerceAtLeast(0L))
         player.seekTo(pos)
-        player.playWhenReady = shouldPlay
-        if (player.playbackState == Player.STATE_IDLE) {
-            player.prepare()
-        }
+        player.playWhenReady = true
         player.play()
         controlsVisible = true
         refreshTracks()
@@ -684,6 +703,8 @@ private fun collectTracks(
                 trackIndex = ti,
                 label = name,
                 selected = group.isSelected && group.isTrackSelected(ti),
+                language = lang,
+                ordinal = out.size,
             )
         }
     }
@@ -735,21 +756,53 @@ private fun mergeExtractorAudioLabels(
     extracted: List<String>,
     tracks: Tracks,
 ): List<TrackChoice> {
-    val audioGroupIndexes = tracks.groups.mapIndexedNotNull { idx, g ->
-        if (g.type == C.TRACK_TYPE_AUDIO) idx else null
+    // Flatten every ExoPlayer audio track in order — each is a real selectable option.
+    val live = mutableListOf<TrackChoice>()
+    var ordinal = 0
+    tracks.groups.forEachIndexed { gi, group ->
+        if (group.type != C.TRACK_TYPE_AUDIO) return@forEachIndexed
+        for (ti in 0 until group.length) {
+            val format = group.getTrackFormat(ti)
+            val lang = format.language?.takeIf { it.isNotBlank() }
+            val extractedLabel = extracted.getOrNull(ordinal)
+            val base = exoChoices.getOrNull(ordinal)
+            val label = when {
+                base != null && (base.language != null || !base.label.startsWith("Track ")) -> base.label
+                extractedLabel != null -> extractedLabel
+                else -> listOfNotNull(
+                    format.label,
+                    lang,
+                    format.sampleMimeType?.substringAfter('/'),
+                    "Audio ${ordinal + 1}",
+                ).joinToString(" · ")
+            }
+            live += TrackChoice(
+                groupIndex = gi,
+                trackIndex = ti,
+                label = label,
+                selected = group.isSelected && group.isTrackSelected(ti),
+                language = lang ?: guessLangFromLabel(label),
+                ordinal = ordinal,
+            )
+            ordinal++
+        }
     }
-    if (audioGroupIndexes.isEmpty() && extracted.isEmpty()) return exoChoices
-    // One TrackChoice per container audio stream, mapped onto ExoPlayer audio groups in order.
-    return extracted.mapIndexed { i, label ->
-        val gi = audioGroupIndexes.getOrNull(i) ?: audioGroupIndexes.lastOrNull() ?: 0
-        val existing = exoChoices.getOrNull(i)
-        TrackChoice(
-            groupIndex = existing?.groupIndex ?: gi,
-            trackIndex = existing?.trackIndex ?: 0,
-            label = if (existing != null && !existing.label.startsWith("Track ")) existing.label else label,
-            selected = existing?.selected == true,
-        )
-    }.ifEmpty { exoChoices }
+    // If extractor found MORE streams than ExoPlayer exposed, still show ExoPlayer-only list
+    // (cannot select tracks the player did not parse). Prefer live list when non-empty.
+    return live.ifEmpty { exoChoices }
+}
+
+private fun guessLangFromLabel(label: String): String? {
+    val l = label.lowercase()
+    return when {
+        "hindi" in l || l.split(Regex("[^a-z]")).any { it == "hi" || it == "hin" } -> "hi"
+        "english" in l || l.split(Regex("[^a-z]")).any { it == "en" || it == "eng" } -> "en"
+        "tamil" in l || "tam" in l -> "ta"
+        "telugu" in l || "tel" in l -> "te"
+        "spanish" in l || "spa" in l || l.split(Regex("[^a-z]")).any { it == "es" } -> "es"
+        "japanese" in l || "jpn" in l || l.split(Regex("[^a-z]")).any { it == "ja" } -> "ja"
+        else -> null
+    }
 }
 
 private fun guessSubtitleMime(uri: Uri): String {
