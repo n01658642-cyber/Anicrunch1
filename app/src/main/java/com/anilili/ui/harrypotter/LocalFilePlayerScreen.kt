@@ -38,6 +38,8 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -69,6 +71,7 @@ import androidx.media3.common.C
 import androidx.media3.common.TrackGroup
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
@@ -209,10 +212,27 @@ fun LocalFilePlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     duration = player.duration.coerceAtLeast(0L)
                     refreshTracks()
+                    // If we landed ready but not playing after a track switch, kick playback.
+                    if (player.playWhenReady && !player.isPlaying) {
+                        player.play()
+                    }
                 }
             }
             override fun onTracksChanged(tracks: Tracks) {
                 refreshTracks()
+            }
+            override fun onPlayerError(error: PlaybackException) {
+                // Bad audio override (unsupported codec) — clear it and keep watching.
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                trackSelector.parameters = trackSelector.buildUponParameters()
+                    .clearOverridesOfType(C.TRACK_TYPE_AUDIO)
+                    .setExceedRendererCapabilitiesIfNecessary(true)
+                    .build()
+                player.trackSelectionParameters = trackSelector.parameters
+                player.prepare()
+                player.seekTo(pos)
+                player.playWhenReady = true
+                player.play()
             }
         }
         player.addListener(listener)
@@ -305,43 +325,71 @@ fun LocalFilePlayerScreen(
     }
 
     fun selectTrack(type: Int, choice: TrackChoice?) {
-        val params = player.trackSelectionParameters.buildUpon()
-            .clearOverridesOfType(type)
-        if (choice == null) {
-            if (type == C.TRACK_TYPE_TEXT) {
-                params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            }
-            player.trackSelectionParameters = params.build()
-            refreshTracks()
-            return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val shouldPlay = true // Always resume after a track change (matches anime player behavior)
+
+        val typeGroups = player.currentTracks.groups.mapIndexedNotNull { idx, g ->
+            if (g.type == type) idx to g else null
         }
-        val groups = player.currentTracks.groups
-        val group = groups.getOrNull(choice.groupIndex)
-        if (group == null || group.type != type) {
-            // Fall back: pick the Nth group of this type (MediaExtractor merge uses audio-order index).
-            val ofType = groups.mapIndexedNotNull { idx, g -> if (g.type == type) idx else null }
-            val gi = ofType.getOrNull(choice.trackIndex) ?: ofType.getOrNull(choice.groupIndex)
-            if (gi != null) {
-                val g = groups[gi]
-                params
-                    .setTrackTypeDisabled(type, false)
-                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0))
-                player.trackSelectionParameters = params.build()
-            }
-            refreshTracks()
-            return
-        }
-        params
-            .setTrackTypeDisabled(type, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
-        player.trackSelectionParameters = params.build()
-        // Also apply on the selector so the next prepare keeps the choice.
-        trackSelector.parameters = trackSelector.buildUponParameters()
+
+        val builder = trackSelector.buildUponParameters()
             .clearOverridesOfType(type)
+            .setExceedRendererCapabilitiesIfNecessary(true)
             .setTrackTypeDisabled(type, false)
-            .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex))
-            .build()
+
+        when {
+            choice == null && type == C.TRACK_TYPE_TEXT -> {
+                builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+            }
+            choice != null && typeGroups.isNotEmpty() -> {
+                // Resolve the Nth audio/text group. MediaExtractor labels are ordered the same way.
+                val byGroup = typeGroups.indexOfFirst { it.first == choice.groupIndex }
+                val ordered = when {
+                    byGroup >= 0 -> byGroup
+                    choice.trackIndex in typeGroups.indices -> choice.trackIndex
+                    choice.groupIndex in typeGroups.indices -> choice.groupIndex
+                    else -> 0
+                }.coerceIn(0, typeGroups.lastIndex)
+
+                val (gi, group) = typeGroups[ordered]
+                val trackIdx = choice.trackIndex.coerceIn(0, (group.length - 1).coerceAtLeast(0))
+
+                // Prefer a supported track index inside the group; fall back to 0.
+                val safeIdx = when {
+                    group.isTrackSupported(trackIdx) -> trackIdx
+                    group.length > 0 && group.isTrackSupported(0) -> 0
+                    else -> trackIdx
+                }
+
+                builder.setOverrideForType(
+                    TrackSelectionOverride(group.mediaTrackGroup, safeIdx),
+                )
+            }
+        }
+
+        val params = builder.build()
+        trackSelector.parameters = params
+        player.trackSelectionParameters = params
+
+        // Track switches can briefly stall renderers — re-seek and force play so we don't sit on a black frame.
+        player.seekTo(pos)
+        player.playWhenReady = shouldPlay
+        if (player.playbackState == Player.STATE_IDLE) {
+            player.prepare()
+        }
+        player.play()
+        controlsVisible = true
         refreshTracks()
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val dur = player.duration.takeIf { it > 0 } ?: duration
+        val target = (player.currentPosition + deltaMs).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+        player.seekTo(target)
+        position = target
+        player.playWhenReady = true
+        player.play()
+        controlsVisible = true
     }
 
     Box(
@@ -405,17 +453,40 @@ fun LocalFilePlayerScreen(
                 }
             }
 
-            // Center play
-            IconButton(
-                onClick = { if (player.isPlaying) player.pause() else player.play() },
-                modifier = Modifier.align(Alignment.Center).size(72.dp),
+            // Center: -10s / play / +10s (same idea as the anime player)
+            Row(
+                Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
             ) {
-                Icon(
-                    if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    if (playing) "Pause" else "Play",
-                    tint = Color.White,
-                    modifier = Modifier.size(56.dp),
-                )
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = { seekBy(-10_000L) }, modifier = Modifier.size(56.dp)) {
+                        Icon(Icons.Default.KeyboardArrowLeft, "-10 seconds", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                    Text("-10s", color = Color.White.copy(0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                IconButton(
+                    onClick = {
+                        if (player.isPlaying) player.pause() else {
+                            player.playWhenReady = true
+                            player.play()
+                        }
+                    },
+                    modifier = Modifier.size(80.dp),
+                ) {
+                    Icon(
+                        if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        if (playing) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(64.dp),
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = { seekBy(10_000L) }, modifier = Modifier.size(56.dp)) {
+                        Icon(Icons.Default.KeyboardArrowRight, "+10 seconds", tint = Color.White, modifier = Modifier.size(36.dp))
+                    }
+                    Text("+10s", color = Color.White.copy(0.9f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
 
             // Bottom controls
