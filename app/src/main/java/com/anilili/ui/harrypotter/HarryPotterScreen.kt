@@ -1,7 +1,7 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
 package com.anilili.ui.harrypotter
 
-import androidx.compose.material3.ExperimentalMaterial3Api
-import kotlin.OptIn
 
 import android.content.Intent
 import android.net.Uri
