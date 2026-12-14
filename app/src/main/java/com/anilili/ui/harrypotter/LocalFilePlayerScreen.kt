@@ -1,35 +1,54 @@
 package com.anilili.ui.harrypotter
 
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.provider.OpenableColumns
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.ClosedCaption
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,30 +63,49 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 
+private data class TrackChoice(
+    val groupIndex: Int,
+    val trackIndex: Int,
+    val label: String,
+    val selected: Boolean,
+)
+
 /**
- * Disney+/Hotstar-style local player for a content:// or file URI the viewer selected.
+ * Local file player with rotate, audio, subtitles, file info, and change-file.
  */
 @Composable
 fun LocalFilePlayerScreen(
     title: String,
     uri: Uri,
     onBack: () -> Unit,
+    onUriChanged: ((title: String, uri: Uri) -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
-    val player = remember(uri) {
-        ExoPlayer.Builder(context).build().apply {
-            setMediaItem(MediaItem.fromUri(uri))
-            prepare()
-            playWhenReady = true
-        }
+    val activity = context as? Activity
+
+    var currentUri by remember(uri) { mutableStateOf(uri) }
+    var currentTitle by remember(title) { mutableStateOf(title) }
+
+    val player = remember {
+        ExoPlayer.Builder(context).build()
+    }
+
+    LaunchedEffect(currentUri) {
+        player.setMediaItem(MediaItem.fromUri(currentUri))
+        player.prepare()
+        player.playWhenReady = true
     }
 
     var controlsVisible by remember { mutableStateOf(true) }
@@ -76,6 +114,58 @@ fun LocalFilePlayerScreen(
     var duration by remember { mutableLongStateOf(0L) }
     var scrub by remember { mutableFloatStateOf(0f) }
     var scrubbing by remember { mutableStateOf(false) }
+    var orientationMode by remember { mutableIntStateOf(0) } // 0 sensor, 1 landscape, 2 portrait
+    var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
+    var showAudio by remember { mutableStateOf(false) }
+    var showSubs by remember { mutableStateOf(false) }
+    var showInfo by remember { mutableStateOf(false) }
+    var audioChoices by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
+    var textChoices by remember { mutableStateOf<List<TrackChoice>>(emptyList()) }
+    var fileInfo by remember { mutableStateOf("—") }
+    var externalSubUri by remember { mutableStateOf<Uri?>(null) }
+
+    fun refreshTracks() {
+        val tracks = player.currentTracks
+        audioChoices = collectTracks(tracks, C.TRACK_TYPE_AUDIO)
+        textChoices = collectTracks(tracks, C.TRACK_TYPE_TEXT)
+    }
+
+    fun loadFileInfo(u: Uri) {
+        var name = currentTitle
+        var size = 0L
+        runCatching {
+            context.contentResolver.query(u, null, null, null, null)?.use { c ->
+                val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                val si = c.getColumnIndex(OpenableColumns.SIZE)
+                if (c.moveToFirst()) {
+                    if (ni >= 0) name = c.getString(ni) ?: name
+                    if (si >= 0) size = c.getLong(si)
+                }
+            }
+        }
+        var w = 0
+        var h = 0
+        var dur = 0L
+        runCatching {
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(context, u)
+                w = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
+                h = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
+                dur = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+            } finally {
+                r.release()
+            }
+        }
+        val sizeLabel = when {
+            size >= 1_000_000_000 -> String.format("%.2f GB", size / 1e9)
+            size > 0 -> String.format("%.0f MB", size / 1e6)
+            else -> "unknown size"
+        }
+        val res = if (w > 0 && h > 0) "${w}×${h}" else "—"
+        val d = if (dur > 0) formatMs(dur) else "—"
+        fileInfo = "$name\n$sizeLabel · $res · $d\n$u"
+    }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -85,15 +175,22 @@ fun LocalFilePlayerScreen(
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     duration = player.duration.coerceAtLeast(0L)
+                    refreshTracks()
                 }
+            }
+            override fun onTracksChanged(tracks: Tracks) {
+                refreshTracks()
             }
         }
         player.addListener(listener)
         onDispose {
             player.removeListener(listener)
             player.release()
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
     }
+
+    LaunchedEffect(currentUri) { loadFileInfo(currentUri) }
 
     LaunchedEffect(player) {
         while (true) {
@@ -108,24 +205,103 @@ fun LocalFilePlayerScreen(
 
     LaunchedEffect(controlsVisible, playing) {
         if (controlsVisible && playing) {
-            delay(3500)
-            controlsVisible = false
+            delay(4000)
+            if (!showAudio && !showSubs && !showInfo) controlsVisible = false
         }
     }
 
+    val changeFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.takePersistableUriPermission(
+                picked,
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+        }
+        var name = "Video"
+        context.contentResolver.query(picked, null, null, null, null)?.use { c ->
+            val ni = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+            if (c.moveToFirst() && ni >= 0) name = c.getString(ni) ?: name
+        }
+        currentUri = picked
+        currentTitle = name
+        externalSubUri = null
+        onUriChanged?.invoke(name, picked)
+    }
+
+    val pickSubtitle = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { picked ->
+        if (picked == null) return@rememberLauncherForActivityResult
+        externalSubUri = picked
+        val item = MediaItem.Builder()
+            .setUri(currentUri)
+            .setSubtitleConfigurations(
+                listOf(
+                    MediaItem.SubtitleConfiguration.Builder(picked)
+                        .setMimeType(guessSubtitleMime(picked))
+                        .setLanguage("und")
+                        .setLabel("External subtitle")
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build(),
+                ),
+            )
+            .build()
+        val pos = player.currentPosition
+        player.setMediaItem(item)
+        player.prepare()
+        player.seekTo(pos)
+        player.playWhenReady = true
+    }
+
     BackHandler(onBack = onBack)
+
+    fun cycleOrientation() {
+        val act = activity ?: return
+        orientationMode = (orientationMode + 1) % 3
+        act.requestedOrientation = when (orientationMode) {
+            1 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            2 -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+            else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR
+        }
+        // Also cycle fit / zoom / fill for the picture
+        resizeMode = when (orientationMode) {
+            0 -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            else -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+        controlsVisible = true
+    }
+
+    fun selectTrack(type: Int, choice: TrackChoice?) {
+        val params = player.trackSelectionParameters.buildUpon()
+        params.clearOverridesOfType(type)
+        if (choice != null) {
+            val group = player.currentTracks.groups.getOrNull(choice.groupIndex) ?: return
+            params.setOverrideForType(
+                TrackSelectionOverride(group.mediaTrackGroup, choice.trackIndex),
+            )
+        } else if (type == C.TRACK_TYPE_TEXT) {
+            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        }
+        if (type == C.TRACK_TYPE_TEXT && choice != null) {
+            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+        }
+        player.trackSelectionParameters = params.build()
+        refreshTracks()
+    }
 
     Box(
         modifier
             .fillMaxSize()
             .background(Color.Black)
-            .clickable { controlsVisible = !controlsVisible },
+            .clickable {
+                controlsVisible = !controlsVisible
+            },
     ) {
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     useController = false
-                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    this.resizeMode = resizeMode
                     layoutParams = FrameLayout.LayoutParams(
                         ViewGroup.LayoutParams.MATCH_PARENT,
                         ViewGroup.LayoutParams.MATCH_PARENT,
@@ -133,33 +309,31 @@ fun LocalFilePlayerScreen(
                     this.player = player
                 }
             },
-            update = { it.player = player },
+            update = {
+                it.player = player
+                it.resizeMode = resizeMode
+            },
             modifier = Modifier.fillMaxSize(),
         )
 
         if (controlsVisible) {
             // Top bar
-            Box(
+            Column(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(0.75f), Color.Transparent)))
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(0.8f), Color.Transparent)))
                     .statusBarsPadding()
-                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
                     }
                     Column(Modifier.weight(1f)) {
+                        Text("Local file", color = Color(0xFFD4AF37), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            "Wizarding World",
-                            color = Color(0xFFD4AF37),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Text(
-                            title,
+                            currentTitle,
                             color = Color.White,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
@@ -167,33 +341,35 @@ fun LocalFilePlayerScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                    IconButton(onClick = { showInfo = true; controlsVisible = true }) {
+                        Icon(Icons.Default.Info, "File info", tint = Color.White)
+                    }
+                    IconButton(onClick = { changeFile.launch(arrayOf("video/*")) }) {
+                        Icon(Icons.Default.Folder, "Change file", tint = Color.White)
+                    }
                 }
             }
 
             // Center play
             IconButton(
-                onClick = {
-                    if (player.isPlaying) player.pause() else player.play()
-                },
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(72.dp),
+                onClick = { if (player.isPlaying) player.pause() else player.play() },
+                modifier = Modifier.align(Alignment.Center).size(72.dp),
             ) {
                 Icon(
                     if (playing) Icons.Default.Pause else Icons.Default.PlayArrow,
-                    contentDescription = if (playing) "Pause" else "Play",
+                    if (playing) "Pause" else "Play",
                     tint = Color.White,
                     modifier = Modifier.size(56.dp),
                 )
             }
 
-            // Bottom seek
+            // Bottom controls
             Column(
                 Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.85f))))
-                    .padding(horizontal = 16.dp, vertical = 16.dp),
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.9f))))
+                    .padding(horizontal = 12.dp, vertical = 12.dp),
             ) {
                 Slider(
                     value = scrub.coerceIn(0f, 1f),
@@ -210,7 +386,7 @@ fun LocalFilePlayerScreen(
                     colors = SliderDefaults.colors(
                         thumbColor = Color(0xFFFF2E63),
                         activeTrackColor = Color(0xFFFF2E63),
-                        inactiveTrackColor = Color.White.copy(alpha = 0.25f),
+                        inactiveTrackColor = Color.White.copy(0.25f),
                     ),
                 )
                 Row(Modifier.fillMaxWidth()) {
@@ -218,8 +394,170 @@ fun LocalFilePlayerScreen(
                     Spacer(Modifier.weight(1f))
                     Text(formatMs(duration), color = Color.White, fontSize = 12.sp)
                 }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    ToolBtn(Icons.Default.Refresh, "Rotate") { cycleOrientation() }
+                    ToolBtn(Icons.Default.MusicNote, "Audio") {
+                        refreshTracks()
+                        showAudio = true
+                    }
+                    ToolBtn(Icons.Default.ClosedCaption, "Subs") {
+                        refreshTracks()
+                        showSubs = true
+                    }
+                    ToolBtn(Icons.Default.ClosedCaption, "Sub file") {
+                        pickSubtitle.launch(arrayOf("text/*", "application/x-subrip", "*/*"))
+                    }
+                    ToolBtn(Icons.Default.Folder, "File") {
+                        changeFile.launch(arrayOf("video/*"))
+                    }
+                }
             }
         }
+    }
+
+    if (showAudio) {
+        TrackPickerDialog(
+            title = "Audio track",
+            choices = audioChoices,
+            allowOff = false,
+            onPick = { choice ->
+                selectTrack(C.TRACK_TYPE_AUDIO, choice)
+                showAudio = false
+            },
+            onDismiss = { showAudio = false },
+        )
+    }
+    if (showSubs) {
+        TrackPickerDialog(
+            title = "Subtitles",
+            choices = textChoices,
+            allowOff = true,
+            onPick = { choice ->
+                selectTrack(C.TRACK_TYPE_TEXT, choice)
+                showSubs = false
+            },
+            onDismiss = { showSubs = false },
+        )
+    }
+    if (showInfo) {
+        AlertDialog(
+            onDismissRequest = { showInfo = false },
+            title = { Text("File info") },
+            text = {
+                Text(fileInfo, fontSize = 13.sp)
+            },
+            confirmButton = {
+                TextButton(onClick = { showInfo = false }) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    showInfo = false
+                    changeFile.launch(arrayOf("video/*"))
+                }) { Text("Change file") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ToolBtn(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier
+            .clickable(onClick = onClick)
+            .padding(6.dp),
+    ) {
+        Icon(icon, label, tint = Color.White, modifier = Modifier.size(22.dp))
+        Text(label, color = Color.White.copy(0.85f), fontSize = 10.sp)
+    }
+}
+
+@Composable
+private fun TrackPickerDialog(
+    title: String,
+    choices: List<TrackChoice>,
+    allowOff: Boolean,
+    onPick: (TrackChoice?) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                if (choices.isEmpty()) {
+                    Text("No tracks found in this file.", color = Color.Gray, fontSize = 13.sp)
+                }
+                if (allowOff) {
+                    Text(
+                        "Off",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(null) }
+                            .padding(vertical = 10.dp),
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                choices.forEach { choice ->
+                    Text(
+                        buildString {
+                            append(if (choice.selected) "✓ " else "   ")
+                            append(choice.label)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onPick(choice) }
+                            .padding(vertical = 10.dp),
+                        fontWeight = if (choice.selected) FontWeight.Bold else FontWeight.Normal,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+private fun collectTracks(tracks: Tracks, type: Int): List<TrackChoice> {
+    val out = mutableListOf<TrackChoice>()
+    tracks.groups.forEachIndexed { gi, group ->
+        if (group.type != type) return@forEachIndexed
+        for (ti in 0 until group.length) {
+            if (!group.isTrackSupported(ti)) continue
+            val format = group.getTrackFormat(ti)
+            val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+            val label = format.label?.takeIf { it.isNotBlank() }
+            val codecs = format.sampleMimeType?.substringAfter('/')
+            val name = listOfNotNull(label, lang, codecs, "Track ${out.size + 1}")
+                .distinct()
+                .joinToString(" · ")
+            out += TrackChoice(
+                groupIndex = gi,
+                trackIndex = ti,
+                label = name,
+                selected = group.isTrackSelected(ti),
+            )
+        }
+    }
+    return out
+}
+
+private fun guessSubtitleMime(uri: Uri): String {
+    val path = uri.lastPathSegment?.lowercase().orEmpty()
+    return when {
+        path.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+        path.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+        path.endsWith(".ass") || path.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+        else -> MimeTypes.APPLICATION_SUBRIP
     }
 }
 
