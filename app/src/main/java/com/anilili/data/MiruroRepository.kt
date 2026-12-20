@@ -2144,7 +2144,8 @@ class MiruroRepository(
             mergeEpisodeMetadataSources(fromKonoha, fromAniZip)
         }
         // Original Anilili also overlaid AniList streamingEpisodes stills (Crunchyroll CDN).
-        val fromStreaming = streamingEpisodeMetadata(info?.streamingEpisodes.orEmpty())
+        val aniListStreaming = info?.streamingEpisodes ?: emptyList()
+        val fromStreaming = streamingEpisodeMetadata(aniListStreaming)
         if (fromStreaming.isNotEmpty()) {
             combined = mergeEpisodeMetadataSources(combined, fromStreaming)
         }
