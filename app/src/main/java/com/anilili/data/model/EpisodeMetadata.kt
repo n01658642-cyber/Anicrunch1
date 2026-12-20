@@ -143,15 +143,33 @@ private fun broadcastDay(nowSec: Long): LocalDate =
  * wrong ones.
  */
 internal fun alignMetadataToSeason(meta: List<EpisodeMetadata>, season: Media): List<EpisodeMetadata> {
+    if (meta.isEmpty()) return meta
     val start = season.startDate?.localDate() ?: return meta
     val count = season.episodes
     if (count != null && meta.size <= count) return meta
+    // Continuous long-runners (One Piece, Conan, …) already use absolute episode numbers in the
+    // catalogues. Renumbering them 1..N after a seasonal cut remaps Dressrosa stills onto early
+    // East Blue rows — the classic "wrong thumbnail on every ep" failure.
+    val maxNum = meta.maxOfOrNull { it.number } ?: 0.0
+    if (isContinuousLongRunner(count, maxNum)) {
+        return meta.filter { it.number >= 1.0 }.sortedBy { it.number }
+    }
     val ordered = meta.sortedBy { it.number }
     val offset = ordered.indexOfSeasonOpener(start).takeIf { it >= 0 } ?: return meta
     return ordered
         .drop(offset)
         .let { rows -> if (count != null) rows.take(count) else rows }
         .mapIndexed { index, row -> row.copy(number = (index + 1).toDouble()) }
+}
+
+/**
+ * True when the catalogue is describing a continuous broadcast run rather than a seasonal restart.
+ * High total episode count plus high absolute numbers in the feed are the signal.
+ */
+internal fun isContinuousLongRunner(episodeCount: Int?, maxMetaNumber: Double): Boolean {
+    if (episodeCount == null) return maxMetaNumber >= 100.0
+    if (episodeCount < 100) return false
+    return maxMetaNumber >= episodeCount * 0.5
 }
 
 /** The row of a run that opens the season starting on [start], or -1 when no date is near enough. */

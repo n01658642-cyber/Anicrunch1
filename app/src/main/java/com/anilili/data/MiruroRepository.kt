@@ -8,6 +8,7 @@ import com.anilili.data.model.EpisodeItem
 import com.anilili.data.model.EpisodeMetadata
 import com.anilili.data.model.EpisodesResult
 import com.anilili.data.model.alignMetadataToSeason
+import com.anilili.data.model.isContinuousLongRunner
 import com.anilili.data.model.mergeEpisodeMetadataSources
 import com.anilili.data.model.streamingEpisodeMetadata
 import com.anilili.data.model.streamingRowsFitSeason
@@ -2128,7 +2129,25 @@ class MiruroRepository(
                     "stills=${fromAniZip.count { !it.still.isNullOrBlank() }}",
             )
         }
-        var combined = mergeEpisodeMetadataSources(fromKonoha, fromAniZip)
+        // Continuous long-runners: AniZip absolute numbers are the reliable still map. Putting
+        // season-aligned Konoha first used to overwrite them and leave One Piece on wrong art.
+        val continuous = isContinuousLongRunner(
+            info?.episodes,
+            maxOf(
+                fromKonoha.maxOfOrNull { it.number } ?: 0.0,
+                fromAniZip.maxOfOrNull { it.number } ?: 0.0,
+            ),
+        )
+        var combined = if (continuous && fromAniZip.isNotEmpty()) {
+            mergeEpisodeMetadataSources(fromAniZip, fromKonoha)
+        } else {
+            mergeEpisodeMetadataSources(fromKonoha, fromAniZip)
+        }
+        // Original Anilili also overlaid AniList streamingEpisodes stills (Crunchyroll CDN).
+        val fromStreaming = streamingEpisodeMetadata(info?.streamingEpisodes.orEmpty())
+        if (fromStreaming.isNotEmpty()) {
+            combined = mergeEpisodeMetadataSources(combined, fromStreaming)
+        }
         if (combined.isNotEmpty() && combined.none { it.still.isNullOrBlank() }) return combined
 
         // IMDb / Cinemeta / Metahub — fills airing titles AniZip has not mapped yet.
