@@ -706,10 +706,10 @@ private enum class Tab(
  * the disc, and browsing pairs with searching far more often than it pairs with Settings, which is
  * what Search was sitting next to.
  *
- * Schedule is not here: it belongs to Home, whose top bar is where it sits. Five destinations is
- * what the icon-only bar holds with comfortable touch targets on narrow phones.
+ * Schedule is not here: it belongs to Home, whose top bar is where it sits. Settings sits on the
+ * far right in classic mode so it is always reachable without switching to the Crunchyroll shell.
  */
-private val phoneTabsClassic = listOf(Tab.HOME, Tab.CINEMA, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE)
+private val phoneTabsClassic = listOf(Tab.HOME, Tab.CINEMA, Tab.SEARCH, Tab.DOWNLOADS, Tab.MORE, Tab.SETTINGS)
 /** Crunchyroll mobile order: Home, My Lists, Browse, Simulcasts, Account. */
 private val phoneTabsCrunchyroll = listOf(Tab.HOME, Tab.MORE, Tab.CINEMA, Tab.SEARCH, Tab.SETTINGS)
 
