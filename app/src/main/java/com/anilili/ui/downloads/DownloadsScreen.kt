@@ -940,9 +940,9 @@ private fun EpisodeRow(
         shape = shape,
         colors = CardDefaults.cardColors(
             containerColor = if (selected) {
-                MaterialTheme.colorScheme.primaryContainer
+                Color(0xFF2A2A2A)
             } else {
-                MaterialTheme.colorScheme.surfaceVariant
+                Color.Black
             },
         ),
         modifier = Modifier
@@ -1164,10 +1164,10 @@ private fun EpisodeRowArtwork(
 ) {
     Box(
         Modifier
-            .width(104.dp)
+            .width(140.dp)
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surface),
+            .clip(RoundedCornerShape(4.dp))
+            .background(Color.Black),
         contentAlignment = Alignment.Center,
     ) {
         AsyncImage(

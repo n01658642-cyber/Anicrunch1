@@ -1022,7 +1022,7 @@ private fun OfflineCrunchyrollPanel(
 
             Text(
                 text = "All Episodes",
-                color = Color(0xFFFF6A00),
+                color = Color.White,
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
@@ -1082,54 +1082,74 @@ private fun OfflineAllEpisodesSheet(
                     ?: frameThumb
                     ?: meta.seriesArtworkUrl?.takeIf { it.isNotBlank() }
                 val selected = ep.id == currentId
-                Row(
+                val titleText = buildString {
+                    append(meta.episodeNumber.trim().ifBlank { "?" })
+                    append(". ")
+                    append(
+                        meta.episodeTitle?.takeIf { it.isNotBlank() }
+                            ?: "Episode ${meta.episodeNumber}",
+                    )
+                }
+                val dataLine = buildList {
+                    meta.quality?.takeIf { it.isNotBlank() }?.let { add(it) }
+                    add(meta.category.uppercase())
+                    if (selected) add("Now playing") else add("Downloaded")
+                }.joinToString(" · ")
+                Column(
                     Modifier
                         .fillMaxWidth()
                         .background(
-                            if (selected) Color(0xFF2A2A2A) else Color.Transparent,
-                            RoundedCornerShape(12.dp),
+                            if (selected) Color(0xFF1A1A1A) else Color.Transparent,
+                            RoundedCornerShape(4.dp),
                         )
                         .clickable { onSelect(ep) }
-                        .padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .padding(horizontal = 8.dp, vertical = 10.dp),
                 ) {
-                    Text(
-                        text = meta.episodeNumber.trim().ifBlank { "?" },
-                        color = Color.White.copy(alpha = 0.7f),
-                        modifier = Modifier.width(28.dp),
-                    )
-                    Box(
-                        Modifier
-                            .width(72.dp)
-                            .aspectRatio(16f / 9f)
-                            .background(Color(0xFF1A1A1A), RoundedCornerShape(6.dp)),
-                    ) {
-                        if (thumb != null) {
-                            AsyncImage(
-                                model = thumb,
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .width(140.dp)
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(0xFF1A1A1A)),
+                        ) {
+                            if (thumb != null) {
+                                AsyncImage(
+                                    model = thumb,
+                                    contentDescription = null,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                )
+                            }
+                            Icon(
+                                Icons.Default.PlayArrow,
                                 contentDescription = null,
-                                modifier = Modifier.fillMaxSize(),
-                                contentScale = ContentScale.Crop,
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .size(34.dp)
+                                    .background(Color.Black.copy(alpha = 0.5f), CircleShape)
+                                    .padding(4.dp),
+                            )
+                        }
+                        Spacer(Modifier.width(12.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = titleText,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = dataLine,
+                                color = Color.White.copy(alpha = 0.55f),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(top = 4.dp),
                             )
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            text = meta.episodeTitle?.takeIf { it.isNotBlank() }
-                                ?: "Episode ${meta.episodeNumber}",
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = if (selected) "Now playing" else "Downloaded",
-                            color = Color.White.copy(alpha = 0.5f),
-                            style = MaterialTheme.typography.labelSmall,
-                        )
-                    }
                 }
-                Spacer(Modifier.height(4.dp))
             }
             Spacer(Modifier.height(24.dp))
         }

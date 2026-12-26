@@ -30,6 +30,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.PlayArrow
@@ -147,8 +148,66 @@ fun CrDetailScreen(
                                 Text(genres, color = CrColors.TextSecondary, fontSize = 13.sp)
                             }
                             Spacer(Modifier.height(8.dp))
-                            Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                            Spacer(Modifier.height(12.dp))
+                            val firstEp = episodes.firstOrNull()
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color.White)
+                                    .clickable {
+                                        firstEp?.let { ep ->
+                                            onPlay(
+                                                animeId,
+                                                "auto",
+                                                if (SettingsStore.preferDub.value) "dub" else "sub",
+                                                ep.displayNumber,
+                                            )
+                                        }
+                                    }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.PlayArrow, null, tint = Color.Black, modifier = Modifier.size(22.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("Play", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF2A2A2A))
+                                    .clickable {
+                                        firstEp?.let { ep ->
+                                            val target = downloads.targetFor(ep)
+                                            downloads.onEpisodeAction(
+                                                target,
+                                                com.anilili.ui.components.EpisodeDownloadAction.START,
+                                            )
+                                        } ?: downloads.openBatch()
+                                    }
+                                    .padding(vertical = 12.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Default.Download, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        firstEp?.let { "Download E${it.displayNumber}" } ?: "Download",
+                                        color = Color.White,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.height(14.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceEvenly,
+                            ) {
                                 CrAction(Icons.Outlined.Add, "My List") {}
                                 CrAction(Icons.Default.Share, "Share") {}
                             }
@@ -372,27 +431,25 @@ private fun CrEpisodeRow(
     onMarkWatched: () -> Unit,
     onClick: () -> Unit,
 ) {
-    Row(
+    Column(
         Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(horizontal = 16.dp, vertical = 10.dp),
     ) {
-        Box(
-            Modifier
-                .width(140.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(6.dp)),
-        ) {
-            EpisodeArtwork(
-                image = episode.image,
-                blurred = false,
-                errorFallback = coverFallback,
-                modifier = Modifier.fillMaxSize(),
-            )
-            val showPlay by SettingsStore.showEpisodeThumbPlayButton.collectAsState()
-            if (showPlay) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(148.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(4.dp)),
+            ) {
+                EpisodeArtwork(
+                    image = episode.image,
+                    blurred = false,
+                    errorFallback = coverFallback,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 Box(
                     Modifier
                         .align(Alignment.Center)
@@ -403,37 +460,49 @@ private fun CrEpisodeRow(
                     Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(22.dp))
                 }
             }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "${episode.displayNumber}. ${episode.title ?: "Episode ${episode.displayNumber}"}",
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(
+                    "${episode.displayNumber}. ${episode.distinctTitle ?: episode.title ?: "Episode ${episode.displayNumber}"}",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val metaBits = buildList {
+                    episode.runtime?.let { add("${it}m") }
+                }
+                if (metaBits.isNotEmpty()) {
+                    Text(metaBits.joinToString(" · "), color = CrColors.TextMuted, fontSize = 13.sp)
+                }
+            }
+            EpisodeDownloadButton(
+                state = downloadState,
+                pending = downloadPending,
+                onAction = onDownloadAction,
+                iconTint = Color.White,
+                iconSize = 26.dp,
             )
-            episode.runtime?.let {
-                Text("${it}m", color = CrColors.TextMuted, fontSize = 12.sp)
+            IconButton(onClick = onMarkWatched) {
+                Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Mark watched",
+                    tint = CrColors.TextMuted,
+                    modifier = Modifier.size(20.dp),
+                )
             }
         }
-        EpisodeDownloadButton(
-            state = downloadState,
-            pending = downloadPending,
-            onAction = onDownloadAction,
-            iconTint = Color.White,
-            iconSize = 24.dp,
-        )
-        IconButton(onClick = onMarkWatched) {
-            Icon(
-                Icons.Default.Check,
-                contentDescription = "Mark watched",
-                tint = CrColors.TextMuted,
-                modifier = Modifier.size(20.dp),
+        val overview = episode.overview?.trim()?.takeIf { it.isNotEmpty() }
+        if (overview != null) {
+            Text(
+                overview,
+                color = CrColors.TextSecondary,
+                fontSize = 13.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 8.dp),
             )
         }
     }
 }
-
-
