@@ -157,3 +157,22 @@ fun offlineEpisodeBlocks(
     val last = chunk.last().metadata.episodeNumber
     OfflineEpisodeBlock(if (first == last) first else "$first – $last", chunk)
 }
+
+
+/** The other sub/dub category for an offline row, when the viewer wants a second audio. */
+fun siblingOfflineCategory(category: String): String =
+    if (category.equals("dub", ignoreCase = true)) "sub" else "dub"
+
+/**
+ * Id of the same episode under the other audio category, if a playable copy exists on this device.
+ */
+fun playableSiblingOfflineEpisodeId(
+    anilistId: Int,
+    category: String,
+    episodeNumber: String,
+    downloads: List<EpisodeDownload>,
+    exported: List<ExportedEpisode>,
+): String? {
+    val other = siblingOfflineCategory(category)
+    return playableOfflineEpisodeId(anilistId, other, episodeNumber, downloads, exported)
+}

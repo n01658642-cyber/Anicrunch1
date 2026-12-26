@@ -665,6 +665,9 @@ object EpisodeDownloads {
                     val resolvedMetadata = selectedVideoHeight(helper)
                         ?.let { preparedMetadata.copy(quality = "${it}p") }
                         ?: preparedMetadata
+                    // Keep every audio rendition on disk so offline playback can switch languages
+                    // (English ↔ Hindi, etc.) without a second full download of the video.
+                    val audioTracks = addAllAudioTrackSelections(helper, trackParameters)
                     // After the height is read, before the request is built. The text selections
                     // disable video to keep its keys out of the request, and asking what video was
                     // selected while that is the most recent word on the subject invites an answer
@@ -684,7 +687,7 @@ object EpisodeDownloads {
                         "Episode download queued id=$id provider=${preparedMetadata.provider} " +
                             "host=${request.uri.host ?: "unknown"} tracks=${request.streamKeys.size} " +
                             "subtitles=${preparedMetadata.subtitles.size} textTracks=$textTracks " +
-                            "quality=${quality.label}",
+                            "audioTracks=$audioTracks quality=${quality.label}",
                     )
                     downloadSubtitleFiles(id, preparedMetadata)
                 }
@@ -1527,6 +1530,53 @@ internal fun addAllTextTrackSelections(
     }
     return selected
 }
+
+/**
+ * Selects every supported audio rendition for the download, on top of the category preference
+ * already applied by [categoryAudioParameters].
+ *
+ * Multi-audio HLS (English + Hindi in one manifest) used to keep only the preferred track, so
+ * offline the audio menu had nothing else to switch to. Same pattern as [addAllTextTrackSelections]:
+ * each extra track is a selection with video/text disabled so stream keys are not duplicated.
+ */
+@OptIn(UnstableApi::class)
+internal fun addAllAudioTrackSelections(
+    helper: DownloadHelper,
+    parameters: TrackSelectionParameters,
+): Int {
+    var selected = 0
+    for (periodIndex in 0 until helper.periodCount) {
+        audioTrackSelections(helper.getTracks(periodIndex), parameters).forEach { selection ->
+            helper.addTrackSelection(periodIndex, selection)
+            selected++
+        }
+    }
+    if (selected > 0) {
+        DiagnosticsLog.event("Episode download audio tracks queued count=$selected")
+    }
+    return selected
+}
+
+@OptIn(UnstableApi::class)
+internal fun audioTrackSelections(
+    tracks: Tracks,
+    parameters: TrackSelectionParameters,
+): List<TrackSelectionParameters> =
+    tracks.groups
+        .filter { it.type == C.TRACK_TYPE_AUDIO }
+        .flatMap { group ->
+            (0 until group.length)
+                .filter { group.isTrackSupported(it, /* allowExceedsCapabilities= */ true) }
+                .map { index ->
+                    parameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false)
+                        .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, index))
+                        .build()
+                }
+        }
+
 
 /** One parameters object per text track in [tracks] — see [addAllTextTrackSelections]. */
 @OptIn(UnstableApi::class)

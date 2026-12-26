@@ -61,6 +61,10 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -92,6 +96,16 @@ import com.anilili.playback.DownloadStorage
 import com.anilili.playback.EpisodeDownload
 import com.anilili.playback.EpisodeDownloadState
 import com.anilili.playback.EpisodeDownloads
+import com.anilili.playback.playableSiblingOfflineEpisodeId
+import com.anilili.playback.siblingOfflineCategory
+import com.anilili.playback.BulkEpisodeDownloads
+import com.anilili.data.AppGraph
+import com.anilili.data.ProviderCatalog
+import com.anilili.data.model.Category
+import com.anilili.data.model.EpisodeItem
+import com.anilili.data.model.SourceVariant
+import com.anilili.data.settings.DownloadQuality
+import com.anilili.data.settings.SettingsStore
 import com.anilili.playback.EpisodeExport
 import com.anilili.playback.EpisodeExportState
 import com.anilili.playback.EpisodeExportStatus
@@ -143,6 +157,7 @@ fun DownloadsScreen(
 ) {
     val context = LocalContext.current
     val device = LocalAppDeviceProfile.current
+    val scope = rememberCoroutineScope()
     val downloadIndex by EpisodeDownloads.downloads(context).collectAsState()
     val exportedEpisodes by EpisodeExport.exported(context).collectAsState()
     val exportStatuses by EpisodeExport.statuses(context).collectAsState()
@@ -512,6 +527,14 @@ fun DownloadsScreen(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             items(visibleEpisodes, key = OfflineEpisode::id) { episode ->
+                val otherCat = siblingOfflineCategory(episode.metadata.category)
+                val hasOther = playableSiblingOfflineEpisodeId(
+                    anilistId = openSeries.anilistId,
+                    category = episode.metadata.category,
+                    episodeNumber = episode.metadata.episodeNumber,
+                    downloads = downloadIndex,
+                    exported = exportedEpisodes,
+                ) != null
                 EpisodeRow(
                     episode = episode,
                     artworkUrl = episode.metadata.artworkUrl
@@ -526,6 +549,8 @@ fun DownloadsScreen(
                         exportStatuses[episode.id],
                         exportSupported,
                     ),
+                    hasOtherAudio = hasOther,
+                    otherAudioLabel = otherCat.uppercase(),
                     onToggleSelected = {
                         selectedIds = if (episode.id in selectedIds) {
                             selectedIds - episode.id
@@ -542,6 +567,76 @@ fun DownloadsScreen(
                     },
                     onRetry = { EpisodeDownloads.retry(context, episode.id) },
                     onExport = { EpisodeExport.request(context, episode.id) },
+                    onDownloadOtherAudio = {
+                        val meta = episode.metadata
+                        val targetCategory = if (otherCat.equals("dub", ignoreCase = true)) {
+                            Category.DUB
+                        } else {
+                            Category.SUB
+                        }
+                        scope.launch {
+                            android.widget.Toast.makeText(
+                                context,
+                                "Finding ${otherCat.uppercase()} audio…",
+                                android.widget.Toast.LENGTH_SHORT,
+                            ).show()
+                            val catalog = runCatching {
+                                withContext(Dispatchers.IO) {
+                                    AppGraph.repository.episodes(meta.anilistId)
+                                }
+                            }.getOrNull()
+                            if (catalog == null || catalog.providers.isEmpty()) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    "Could not load sources. Check network and try again.",
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                                return@launch
+                            }
+                            val epItem = catalog.providers
+                                .asSequence()
+                                .flatMap { it.episodes(targetCategory).asSequence() }
+                                .firstOrNull { it.displayNumber == meta.episodeNumber }
+                                ?: EpisodeItem(
+                                    pipeId = "anilist:${meta.anilistId}:${meta.episodeNumber}",
+                                    number = meta.episodeNumber.toDoubleOrNull() ?: 1.0,
+                                    title = meta.episodeTitle,
+                                    image = meta.artworkUrl,
+                                    filler = false,
+                                )
+                            val preferredProvider = meta.provider.ifBlank {
+                                catalog.providers.firstOrNull()?.name.orEmpty()
+                            }
+                            BulkEpisodeDownloads.enqueueEpisode(
+                                context = context,
+                                anilistId = meta.anilistId,
+                                seriesTitle = meta.seriesTitle,
+                                artworkUrl = meta.artworkUrl,
+                                seriesArtworkUrl = meta.seriesArtworkUrl,
+                                category = targetCategory,
+                                preferredProvider = preferredProvider,
+                                variant = SourceVariant.defaultFor(targetCategory),
+                                episode = epItem,
+                                catalog = catalog,
+                                quality = SettingsStore.downloadQuality.value,
+                            ) { outcome ->
+                                val msg = when (outcome) {
+                                    com.anilili.playback.EpisodeQueueOutcome.QUEUED,
+                                    com.anilili.playback.EpisodeQueueOutcome.DROPPED ->
+                                        "${otherCat.uppercase()} audio download started"
+                                    com.anilili.playback.EpisodeQueueOutcome.NO_SOURCE ->
+                                        "No ${otherCat.uppercase()} source for this episode"
+                                    com.anilili.playback.EpisodeQueueOutcome.OUT_OF_SPACE ->
+                                        "Not enough free space"
+                                }
+                                android.widget.Toast.makeText(
+                                    context,
+                                    msg,
+                                    android.widget.Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        }
+                    },
                     onRemove = { episodePendingRemovalId = episode.id },
                 )
             }
@@ -782,11 +877,14 @@ private fun EpisodeRow(
     selectionActive: Boolean,
     selected: Boolean,
     canExport: Boolean,
+    hasOtherAudio: Boolean,
+    otherAudioLabel: String,
     onToggleSelected: () -> Unit,
     onPlay: () -> Unit,
     onPauseToggle: () -> Unit,
     onRetry: () -> Unit,
     onExport: () -> Unit,
+    onDownloadOtherAudio: () -> Unit,
     onRemove: () -> Unit,
 ) {
     val download = episode.download
@@ -1014,6 +1112,13 @@ private fun EpisodeRow(
                             text = { Text("Save as MP4") },
                             leadingIcon = { Icon(Icons.Default.SaveAlt, contentDescription = null) },
                             onClick = { menuOpen = false; onExport() },
+                        )
+                    }
+                    if (!hasOtherAudio && episode.isPlayable) {
+                        DropdownMenuItem(
+                            text = { Text("Download $otherAudioLabel audio") },
+                            leadingIcon = { Icon(Icons.Default.Download, contentDescription = null) },
+                            onClick = { menuOpen = false; onDownloadOtherAudio() },
                         )
                     }
                     // The way in for anyone who never discovers the long press — a remote, a mouse,
