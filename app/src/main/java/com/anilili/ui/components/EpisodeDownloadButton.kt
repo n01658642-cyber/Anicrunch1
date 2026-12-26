@@ -15,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.anilili.playback.EpisodeDownloadStage
@@ -24,7 +25,6 @@ import com.anilili.ui.adaptive.rememberFocusFill
 
 /** What a press on an episode's download control should do, given what that episode already has. */
 enum class EpisodeDownloadAction {
-    /** The press has been taken and the source is still being resolved; another does nothing. */
     WAIT,
     START,
     RETRY,
@@ -32,13 +32,6 @@ enum class EpisodeDownloadAction {
     REMOVE,
 }
 
-/**
- * The single meaning of a download control, derived once rather than re-decided by each screen.
- *
- * [pending] is the gap this exists to cover: between the press and a provider answering there is
- * no download to describe, and for a slow source that is twenty seconds of a button that would
- * otherwise still read "download".
- */
 fun episodeDownloadAction(state: EpisodeDownloadUi?, pending: Boolean): EpisodeDownloadAction = when {
     pending -> EpisodeDownloadAction.WAIT
     state == null -> EpisodeDownloadAction.START
@@ -48,14 +41,10 @@ fun episodeDownloadAction(state: EpisodeDownloadUi?, pending: Boolean): EpisodeD
 }
 
 /**
- * The download control at the end of an episode row, beside the watched eye.
+ * Download control on an episode row.
  *
- * Quiet by default for the same reason [DownloadCoverBadge] is: a list of a hundred rows each
- * carrying a loud arrow is unreadable, so the untouched state is the outline arrow at the same
- * half strength the eye uses, and only an episode with something happening to it takes colour.
- *
- * Progress is drawn here as well as on the cover because the cover is a thumbnail the viewer may
- * have scrolled past — the row's own control is what stays in the same place down the list.
+ * Default tint is the theme primary so the arrow stays readable on both classic and dark shells.
+ * Pass [iconTint] on pure-black screens (Crunchyroll) when primary is too low-contrast.
  */
 @Composable
 fun EpisodeDownloadButton(
@@ -63,11 +52,14 @@ fun EpisodeDownloadButton(
     pending: Boolean,
     onAction: (EpisodeDownloadAction) -> Unit,
     modifier: Modifier = Modifier,
-    iconSize: Dp = 18.dp,
+    iconSize: Dp = 22.dp,
+    iconTint: Color? = null,
 ) {
     val action = episodeDownloadAction(state, pending)
     val colors = MaterialTheme.colorScheme
     val fill = rememberFocusFill()
+    val startTint = iconTint ?: colors.primary
+    val mutedTint = iconTint ?: colors.onSurface
     IconButton(
         colors = fill.iconButtonColors(),
         onClick = { if (action != EpisodeDownloadAction.WAIT) onAction(action) },
@@ -77,13 +69,13 @@ fun EpisodeDownloadButton(
             EpisodeDownloadAction.WAIT -> CircularProgressIndicator(
                 modifier = Modifier.size(iconSize),
                 strokeWidth = 2.dp,
-                color = fill.content(colors.primary),
+                color = fill.content(startTint),
             )
 
             EpisodeDownloadAction.START -> Icon(
                 imageVector = Icons.Default.Download,
                 contentDescription = "Download episode",
-                tint = fill.content(colors.onSurfaceVariant.copy(alpha = 0.7f)),
+                tint = fill.content(startTint),
                 modifier = Modifier.size(iconSize),
             )
 
@@ -97,12 +89,10 @@ fun EpisodeDownloadButton(
             EpisodeDownloadAction.REMOVE -> Icon(
                 imageVector = Icons.Default.DownloadDone,
                 contentDescription = "Downloaded — remove from this device",
-                tint = fill.content(colors.primary),
+                tint = fill.content(startTint),
                 modifier = Modifier.size(iconSize),
             )
 
-            // A cross inside the progress ring: the ring alone says how far along the episode is
-            // but not that the control still does anything.
             EpisodeDownloadAction.CANCEL -> Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier.size(iconSize + 6.dp),
@@ -113,19 +103,19 @@ fun EpisodeDownloadButton(
                         progress = { progress },
                         modifier = Modifier.size(iconSize + 6.dp),
                         strokeWidth = 2.dp,
-                        color = fill.content(colors.primary),
+                        color = fill.content(startTint),
                     )
                 } else {
                     CircularProgressIndicator(
                         modifier = Modifier.size(iconSize + 6.dp),
                         strokeWidth = 2.dp,
-                        color = fill.content(colors.primary),
+                        color = fill.content(startTint),
                     )
                 }
                 Icon(
                     imageVector = Icons.Default.Close,
-                    contentDescription = "Stop downloading this episode",
-                    tint = fill.content(colors.onSurfaceVariant),
+                    contentDescription = "Cancel download",
+                    tint = fill.content(mutedTint),
                     modifier = Modifier.size(iconSize - 6.dp),
                 )
             }

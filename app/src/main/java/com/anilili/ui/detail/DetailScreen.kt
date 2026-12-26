@@ -1737,6 +1737,7 @@ private fun DetailEpisodeRow(
                     state = downloadState,
                     pending = downloadPending,
                     onAction = onDownloadAction!!,
+                    iconSize = 22.dp,
                     // Pulled out by the button's own touch padding, so the icon itself lines up with
                     // the row's right and bottom edges while the whole 40dp stays pressable.
                     modifier = Modifier.align(Alignment.BottomEnd).offset(x = 11.dp, y = 11.dp),

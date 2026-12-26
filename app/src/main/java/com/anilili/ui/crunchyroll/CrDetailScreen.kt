@@ -259,8 +259,37 @@ fun CrDetailScreen(
                                 fontSize = 12.sp,
                             )
                             Spacer(Modifier.height(16.dp))
-                            Text("Episodes", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.height(8.dp))
+                            Row(
+                                Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "Episodes",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                if (episodes.isNotEmpty()) {
+                                    Text(
+                                        "Download",
+                                        color = Color.Black,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(20.dp))
+                                            .background(accent)
+                                            .clickable { downloads.openBatch() }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                            Text(
+                                "Tap the ↓ icon on any episode to save it offline",
+                                color = CrColors.TextMuted,
+                                fontSize = 12.sp,
+                                modifier = Modifier.padding(top = 6.dp, bottom = 8.dp),
+                            )
                         }
                     }
                     items(episodes, key = { it.number }) { ep ->
@@ -393,6 +422,8 @@ private fun CrEpisodeRow(
             state = downloadState,
             pending = downloadPending,
             onAction = onDownloadAction,
+            iconTint = Color.White,
+            iconSize = 24.dp,
         )
         IconButton(onClick = onMarkWatched) {
             Icon(
