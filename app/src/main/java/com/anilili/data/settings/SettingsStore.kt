@@ -2311,6 +2311,7 @@ object SettingsStore {
     private val SCHEDULE_CALENDAR_VIEW = booleanPreferencesKey("schedule_calendar_view")
     private val DEFAULT_QUALITY = stringPreferencesKey("default_quality")
     private val PREFERRED_AUDIO_LANGUAGE = stringPreferencesKey("preferred_audio_language")
+    private val DOWNLOAD_AUDIO_LANGUAGES = stringPreferencesKey("download_audio_languages")
     private val PREFERRED_SUBTITLE_LANGUAGE = stringPreferencesKey("preferred_subtitle_language")
     private val SUBTITLE_SEARCH_LANGUAGES = stringPreferencesKey("subtitle_search_languages")
     private val PLAYER_CONTENT_SCALE = stringPreferencesKey("player_content_scale")
