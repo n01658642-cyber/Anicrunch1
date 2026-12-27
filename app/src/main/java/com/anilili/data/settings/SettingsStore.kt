@@ -2133,6 +2133,12 @@ object SettingsStore {
         _defaultQuality.value = prefs[DEFAULT_QUALITY]?.let(DefaultQuality::fromStored)
             ?: deviceDefaultQuality()
         _preferredAudioLanguage.value = PreferredAudioLanguage.fromStored(prefs[PREFERRED_AUDIO_LANGUAGE])
+        _downloadAudioLanguages.value = prefs[DOWNLOAD_AUDIO_LANGUAGES]
+            ?.split(",")
+            ?.map { it.trim().lowercase() }
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: setOf(PreferredAudioLanguage.ENGLISH.storedValue, PreferredAudioLanguage.HINDI.storedValue)
         _preferredSubtitleLanguage.value =
             PreferredSubtitleLanguage.fromStored(prefs[PREFERRED_SUBTITLE_LANGUAGE])
         _subtitleSearchLanguages.value = prefs[SUBTITLE_SEARCH_LANGUAGES].orEmpty()
