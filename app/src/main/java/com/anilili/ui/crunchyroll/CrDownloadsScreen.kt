@@ -30,6 +30,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
@@ -271,44 +272,194 @@ private fun CrSeriesDownloads(
     onRemoveAll: () -> Unit,
     onRemoveEpisode: (OfflineEpisode) -> Unit,
 ) {
-    Column(Modifier.fillMaxSize().statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
-            }
-            Column(Modifier.weight(1f)) {
-                Text(
-                    series.title,
-                    color = Color.White,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    buildString {
-                        val n = series.episodes.size
-                        append("$n episode${if (n == 1) "" else "s"}")
-                        if (series.totalBytes > 0) append(" · ${formatDownloadBytes(series.totalBytes)}")
-                    },
-                    color = accent,
-                    fontSize = 13.sp,
-                )
-            }
-        }
+    val context = LocalContext.current
+    val history by LibraryStore.history.collectAsState()
+    val historyEntry = history.firstOrNull { it.anilistId == series.anilistId }
+    val playable = series.episodes.filter { it.isPlayable }
+    val resumeEpisode = remember(historyEntry, playable) {
+        val target = historyEntry?.episodeNumber
+        playable.firstOrNull { ep ->
+            ep.metadata.episodeNumber.trim().toDoubleOrNull() == target
+        } ?: playable.firstOrNull()
+    }
+    val resumeFraction = remember(historyEntry, resumeEpisode) {
+        val num = resumeEpisode?.metadata?.episodeNumber?.trim()?.toDoubleOrNull()
+        if (historyEntry != null && num != null) {
+            episodeWatchFraction(historyEntry, num).coerceIn(0f, 1f)
+        } else 0f
+    }
+    val categories = series.episodes.map { it.metadata.category.uppercase() }.distinct()
+    val artwork = series.artworkUrl
+        ?: series.episodes.firstOrNull()?.metadata?.seriesArtworkUrl
+        ?: series.episodes.firstOrNull()?.metadata?.artworkUrl
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
         LazyColumn(
             contentPadding = PaddingValues(
-                start = 16.dp,
-                end = 16.dp,
-                top = 8.dp,
                 bottom = LocalAppChromeBottomInset.current + 24.dp,
             ),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxSize(),
         ) {
+            item(key = "hero") {
+                Box(Modifier.fillMaxWidth().height(240.dp)) {
+                    if (artwork != null) {
+                        AsyncImage(
+                            model = artwork,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().background(Color(0xFF1A1A1A)))
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Black.copy(0.25f),
+                                    0.5f to Color.Black.copy(0.45f),
+                                    1f to Color.Black,
+                                ),
+                            ),
+                    )
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(4.dp)
+                            .align(Alignment.TopStart),
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = Color.White)
+                    }
+                }
+            }
+            item(key = "title_block") {
+                Column(Modifier.padding(horizontal = 16.dp)) {
+                    Text(
+                        series.title,
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 28.sp,
+                        lineHeight = 32.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        buildString {
+                            val n = series.episodes.size
+                            append("$n episode${if (n == 1) "" else "s"}")
+                            if (categories.isNotEmpty()) {
+                                append("  ·  ")
+                                append(categories.joinToString(" / "))
+                            }
+                            if (series.totalBytes > 0) {
+                                append("  ·  ")
+                                append(formatDownloadBytes(series.totalBytes))
+                            }
+                        },
+                        color = Color.White.copy(alpha = 0.7f),
+                        fontSize = 13.sp,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(Color.White)
+                            .clickable(enabled = resumeEpisode != null) {
+                                resumeEpisode?.let { onPlay(it.id) }
+                            }
+                            .padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.Default.PlayArrow,
+                                null,
+                                tint = Color.Black,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when {
+                                    resumeEpisode == null -> "No episodes ready"
+                                    resumeFraction in 0.02f..0.95f -> "Resume"
+                                    else -> "Play"
+                                },
+                                color = Color.Black,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                            )
+                        }
+                    }
+                    if (resumeEpisode != null) {
+                        val meta = resumeEpisode.metadata
+                        val epTitle = meta.episodeTitle?.takeIf { it.isNotBlank() }
+                            ?: "Episode ${meta.episodeNumber}"
+                        Spacer(Modifier.height(12.dp))
+                        Text(
+                            "E${meta.episodeNumber} · $epTitle",
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 14.sp,
+                        )
+                        if (resumeFraction > 0.01f) {
+                            Spacer(Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                androidx.compose.material3.LinearProgressIndicator(
+                                    progress = { resumeFraction },
+                                    modifier = Modifier.weight(1f).height(3.dp),
+                                    color = Color(0xFFE50914),
+                                    trackColor = Color(0xFF333333),
+                                )
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    if (resumeFraction >= 0.95f) "Watched"
+                                    else "${(resumeFraction * 100).toInt()}%",
+                                    color = Color.White.copy(0.65f),
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = {
+                                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(android.content.Intent.EXTRA_TEXT, series.title)
+                                    }
+                                    context.startActivity(
+                                        android.content.Intent.createChooser(send, "Share ${series.title}"),
+                                    )
+                                },
+                            ) {
+                                Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
+                            }
+                            Text("Share", color = Color.White.copy(0.7f), fontSize = 11.sp)
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(onClick = onRemoveAll) {
+                                Icon(Icons.Default.Delete, contentDescription = "Remove all", tint = Color.White)
+                            }
+                            Text("Remove all", color = Color.White.copy(0.7f), fontSize = 11.sp)
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        "Episodes",
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 18.sp,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                }
+            }
             items(series.episodes, key = { it.id }) { ep ->
                 CrOfflineEpisodeRow(
                     episode = ep,
@@ -316,14 +467,8 @@ private fun CrSeriesDownloads(
                     accent = accent,
                     onPlay = { if (ep.isPlayable) onPlay(ep.id) },
                     onRemove = { onRemoveEpisode(ep) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
                 )
-            }
-            item {
-                TextButton(onClick = onRemoveAll) {
-                    Icon(Icons.Default.Delete, null, tint = accent, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Remove all episodes", color = accent)
-                }
             }
         }
     }
@@ -336,100 +481,88 @@ private fun CrOfflineEpisodeRow(
     accent: Color,
     onPlay: () -> Unit,
     onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val meta = episode.metadata
     val thumb = meta.artworkUrl ?: meta.seriesArtworkUrl ?: seriesArt
     val cat = meta.category.uppercase()
-    Row(
-        Modifier
+    val history by LibraryStore.history.collectAsState()
+    val entry = history.firstOrNull { it.anilistId == meta.anilistId }
+    val epNum = meta.episodeNumber.trim().toDoubleOrNull()
+    val frac = if (entry != null && epNum != null) episodeWatchFraction(entry, epNum) else 0f
+    val watchedPct = (frac * 100).toInt().coerceIn(0, 100)
+    val status = when {
+        episode.isPlayable && watchedPct >= 99 -> "Watched"
+        episode.isPlayable && watchedPct > 0 -> "Available offline · ${watchedPct}%"
+        episode.isPlayable -> "Available offline"
+        episode.isDownloading -> "Downloading…"
+        else -> "Not ready"
+    }
+    Column(
+        modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(CrColors.Card)
             .clickable(enabled = episode.isPlayable, onClick = onPlay)
-            .padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = 4.dp),
     ) {
-        Box(
-            Modifier
-                .width(120.dp)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(6.dp)),
-        ) {
-            AsyncImage(
-                model = thumb,
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize(),
-            )
-            val showPlay by SettingsStore.showEpisodeThumbPlayButton.collectAsState()
-            if (episode.isPlayable && showPlay) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .width(140.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(4.dp)),
+            ) {
+                AsyncImage(
+                    model = thumb,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
                 Box(
                     Modifier
                         .align(Alignment.Center)
-                        .size(32.dp)
+                        .size(34.dp)
                         .background(Color.Black.copy(0.55f), CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(Icons.Default.PlayArrow, null, tint = Color.White, modifier = Modifier.size(20.dp))
                 }
+                if (frac > 0.01f) {
+                    WatchProgressBar(
+                        fraction = frac,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 3.dp),
+                    )
+                }
             }
-            val history by LibraryStore.history.collectAsState()
-            val entry = history.firstOrNull { it.anilistId == meta.anilistId }
-            val epNum = meta.episodeNumber.trim().toDoubleOrNull()
-            val frac = if (entry != null && epNum != null) episodeWatchFraction(entry, epNum) else 0f
-            if (frac > 0.01f) {
-                WatchProgressBar(
-                    fraction = frac,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 3.dp),
-                )
-            }
-        }
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(
-                "Episode ${meta.episodeNumber} · $cat",
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            meta.episodeTitle?.takeIf { it.isNotBlank() }?.let {
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    it,
-                    color = CrColors.TextSecondary,
-                    fontSize = 13.sp,
-                    maxLines = 1,
+                    "${meta.episodeNumber}. ${meta.episodeTitle?.takeIf { it.isNotBlank() } ?: "Episode ${meta.episodeNumber}"}",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                Text(
+                    buildString {
+                        append(cat)
+                        if (episode.sizeBytes > 0) append(" · ${formatDownloadBytes(episode.sizeBytes)}")
+                    },
+                    color = Color.White.copy(0.55f),
+                    fontSize = 12.sp,
+                )
+                Text(
+                    status,
+                    color = if (episode.isPlayable) accent else CrColors.TextMuted,
+                    fontSize = 12.sp,
+                )
             }
-            val historyRow by LibraryStore.history.collectAsState()
-            val hist = historyRow.firstOrNull { it.anilistId == meta.anilistId }
-            val n = meta.episodeNumber.trim().toDoubleOrNull()
-            val watchedPct = if (hist != null && n != null) {
-                (episodeWatchFraction(hist, n) * 100).toInt().coerceIn(0, 100)
-            } else 0
-            val status = when {
-                episode.isPlayable && watchedPct >= 100 -> "Watched"
-                episode.isPlayable && watchedPct > 0 -> "Available offline · ${watchedPct}%"
-                episode.isPlayable -> "Available offline"
-                episode.isDownloading -> "Downloading…"
-                else -> "Not ready"
+            IconButton(onClick = onRemove) {
+                Icon(Icons.Default.Delete, null, tint = CrColors.TextMuted)
             }
-            Text(
-                buildString {
-                    append(status)
-                    if (episode.sizeBytes > 0) append(" · ${formatDownloadBytes(episode.sizeBytes)}")
-                },
-                color = if (episode.isPlayable) accent else CrColors.TextMuted,
-                fontSize = 12.sp,
-            )
-        }
-        IconButton(onClick = onRemove) {
-            Icon(Icons.Default.Delete, null, tint = CrColors.TextMuted)
         }
     }
 }
