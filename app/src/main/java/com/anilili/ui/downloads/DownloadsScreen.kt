@@ -74,6 +74,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
@@ -470,63 +473,102 @@ fun DownloadsScreen(
             )
         }
 
-        if (categories.size > 1) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = device.pagePadding, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val controlFocus3 = rememberFocusFill()
-                FilterChip(
-                    colors = controlFocus3.chipColors(FilterChipDefaults.filterChipColors()),
-                    selected = selectedCategory == null,
-                    onClick = { selectedCategory = null },
-                    label = { Text("All") },
-                    modifier = Modifier.focusFill(controlFocus3, RoundedCornerShape(8.dp)),
-                )
-                categories.forEach { category ->
-                    val controlFocus4 = rememberFocusFill()
-                    FilterChip(
-                        colors = controlFocus4.chipColors(FilterChipDefaults.filterChipColors()),
-                        selected = selectedCategory == category,
-                        onClick = { selectedCategory = category },
-                        label = { Text(category.uppercase()) },
-                        modifier = Modifier.focusFill(controlFocus4, RoundedCornerShape(8.dp)),
-                    )
-                }
-            }
+        val historyEntry = historyByAnimeId[openSeries.anilistId]
+        val playableEps = categoryEpisodes.filter { it.isPlayable }
+        val resumeEpisode = remember(historyEntry, playableEps) {
+            val target = historyEntry?.episodeNumber
+            playableEps.firstOrNull { ep ->
+                ep.metadata.episodeNumber.trim().toDoubleOrNull() == target
+            } ?: playableEps.firstOrNull()
         }
-        if (blocks.size > 1) {
-            LazyRow(
-                modifier = Modifier.focusGroup(),
-                contentPadding = PaddingValues(horizontal = device.pagePadding),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                items(blocks.size) { index ->
-                    val controlFocus5 = rememberFocusFill()
-                    FilterChip(
-                        colors = controlFocus5.chipColors(FilterChipDefaults.filterChipColors()),
-                        selected = blockIndex == index,
-                        onClick = { selectedBlock = index },
-                        label = { Text(blocks[index].label) },
-                        modifier = Modifier.focusFill(controlFocus5, RoundedCornerShape(8.dp)),
-                    )
-                }
-            }
+        val resumeFraction = remember(historyEntry, resumeEpisode) {
+            val num = resumeEpisode?.metadata?.episodeNumber?.trim()?.toDoubleOrNull()
+            if (historyEntry != null && num != null) {
+                episodeWatchFraction(historyEntry, num).coerceIn(0f, 1f)
+            } else 0f
         }
 
         LazyColumn(
-            modifier = Modifier.fillMaxSize().focusGroup(),
+            modifier = Modifier
+                .fillMaxSize()
+                .focusGroup()
+                .background(Color.Black),
             contentPadding = PaddingValues(
-                start = device.pagePadding,
-                end = device.pagePadding,
-                top = 8.dp,
                 bottom = LocalAppChromeBottomInset.current + AppChromeListBottomGap,
             ),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
+            if (!selecting) {
+                item(key = "netflix_header") {
+                    OfflineNetflixSeriesHeader(
+                        series = openSeries,
+                        historyEntry = historyEntry,
+                        resumeEpisode = resumeEpisode,
+                        resumeFraction = resumeFraction,
+                        onResume = { resumeEpisode?.let { onPlayDownload(it.id) } },
+                        onShare = {
+                            val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(
+                                    android.content.Intent.EXTRA_TEXT,
+                                    openSeries.title,
+                                )
+                            }
+                            context.startActivity(
+                                android.content.Intent.createChooser(send, "Share ${openSeries.title}"),
+                            )
+                        },
+                    )
+                }
+            }
+            if (categories.size > 1 || blocks.size > 1) {
+                item(key = "filters") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        if (categories.size > 1) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FilterChip(
+                                    selected = selectedCategory == null,
+                                    onClick = { selectedCategory = null },
+                                    label = { Text("All") },
+                                )
+                                categories.forEach { category ->
+                                    FilterChip(
+                                        selected = selectedCategory == category,
+                                        onClick = { selectedCategory = category },
+                                        label = { Text(category.uppercase()) },
+                                    )
+                                }
+                            }
+                        }
+                        if (blocks.size > 1) {
+                            Row(
+                                Modifier.padding(top = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                blocks.forEachIndexed { index, block ->
+                                    FilterChip(
+                                        selected = blockIndex == index,
+                                        onClick = { selectedBlock = index },
+                                        label = { Text(block.label) },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            item(key = "episodes_label") {
+                Text(
+                    "Episodes",
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
             items(visibleEpisodes, key = OfflineEpisode::id) { episode ->
+                // Netflix-style inset for episode cards
+                androidx.compose.foundation.layout.Box(Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
                 val otherCat = siblingOfflineCategory(episode.metadata.category)
                 val hasOther = playableSiblingOfflineEpisodeId(
                     anilistId = openSeries.anilistId,
@@ -639,6 +681,7 @@ fun DownloadsScreen(
                     },
                     onRemove = { episodePendingRemovalId = episode.id },
                 )
+                }
             }
             // Hidden while selecting: the bar at the top is already offering a delete, and two
             // delete buttons on one screen that mean different amounts of deletion is a trap.
@@ -657,6 +700,165 @@ fun DownloadsScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+
+@Composable
+private fun OfflineNetflixSeriesHeader(
+    series: OfflineSeries,
+    historyEntry: HistoryEntry?,
+    resumeEpisode: OfflineEpisode?,
+    resumeFraction: Float,
+    onResume: () -> Unit,
+    onShare: () -> Unit,
+) {
+    val artwork = series.artworkUrl
+        ?: series.episodes.firstOrNull()?.metadata?.seriesArtworkUrl
+        ?: series.episodes.firstOrNull()?.metadata?.artworkUrl
+    val playableCount = series.playableCount
+    val categories = series.episodes.map { it.metadata.category.uppercase() }.distinct()
+    Column(Modifier.fillMaxWidth().background(Color.Black)) {
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(220.dp),
+        ) {
+            if (artwork != null) {
+                AsyncImage(
+                    model = artwork,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                Box(Modifier.fillMaxSize().background(Color(0xFF1A1A1A)))
+            }
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to Color.Transparent,
+                            0.55f to Color.Black.copy(0.55f),
+                            1f to Color.Black,
+                        ),
+                    ),
+            )
+        }
+        Column(Modifier.padding(horizontal = 16.dp)) {
+            Text(
+                series.title,
+                color = Color.White,
+                fontWeight = FontWeight.Bold,
+                fontSize = 28.sp,
+                lineHeight = 32.sp,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                buildString {
+                    append("$playableCount episode")
+                    if (playableCount != 1) append("s")
+                    if (categories.isNotEmpty()) {
+                        append("  ·  ")
+                        append(categories.joinToString(" / "))
+                    }
+                    if (series.totalBytes > 0) {
+                        append("  ·  ")
+                        append(formatDownloadBytes(series.totalBytes))
+                    }
+                },
+                color = Color.White.copy(alpha = 0.7f),
+                fontSize = 13.sp,
+            )
+            Spacer(Modifier.height(14.dp))
+            // Resume / Play
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(Color.White)
+                    .clickable(enabled = resumeEpisode != null, onClick = onResume)
+                    .padding(vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        Icons.Default.PlayArrow,
+                        contentDescription = null,
+                        tint = Color.Black,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        when {
+                            resumeEpisode == null -> "No episodes ready"
+                            resumeFraction in 0.02f..0.95f -> "Resume"
+                            historyEntry != null -> "Play"
+                            else -> "Play"
+                        },
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                    )
+                }
+            }
+            if (resumeEpisode != null) {
+                val meta = resumeEpisode.metadata
+                val epTitle = meta.episodeTitle?.takeIf { it.isNotBlank() }
+                    ?: "Episode ${meta.episodeNumber}"
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    "E${meta.episodeNumber} · $epTitle",
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+                if (resumeFraction > 0.01f) {
+                    Spacer(Modifier.height(6.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        LinearProgressIndicator(
+                            progress = { resumeFraction },
+                            modifier = Modifier.weight(1f).height(3.dp),
+                            color = Color(0xFFE50914),
+                            trackColor = Color(0xFF333333),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            if (resumeFraction >= 0.95f) "Watched" else "${(resumeFraction * 100).toInt()}%",
+                            color = Color.White.copy(0.65f),
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    IconButton(onClick = onShare) {
+                        Icon(Icons.Default.Share, contentDescription = "Share", tint = Color.White)
+                    }
+                    Text("Share", color = Color.White.copy(0.7f), fontSize = 11.sp)
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Default.Download,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.padding(12.dp).size(24.dp),
+                    )
+                    Text(
+                        "${series.playableCount} offline",
+                        color = Color.White.copy(0.7f),
+                        fontSize = 11.sp,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
