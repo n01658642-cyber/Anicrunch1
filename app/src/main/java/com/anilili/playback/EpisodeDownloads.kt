@@ -1561,12 +1561,32 @@ internal fun addAllAudioTrackSelections(
 internal fun audioTrackSelections(
     tracks: Tracks,
     parameters: TrackSelectionParameters,
-): List<TrackSelectionParameters> =
-    tracks.groups
+): List<TrackSelectionParameters> {
+    val wanted = com.anilili.data.settings.SettingsStore.downloadAudioLanguages.value
+        .map { it.lowercase() }
+        .toSet()
+    return tracks.groups
         .filter { it.type == C.TRACK_TYPE_AUDIO }
         .flatMap { group ->
             (0 until group.length)
                 .filter { group.isTrackSupported(it, /* allowExceedsCapabilities= */ true) }
+                .filter { index ->
+                    if (wanted.isEmpty()) return@filter true
+                    val format = group.getTrackFormat(index)
+                    val label = listOfNotNull(format.label, format.language)
+                        .joinToString(" ")
+                        .lowercase()
+                    val lang = format.language?.lowercase().orEmpty()
+                    wanted.any { code ->
+                        lang == code ||
+                            lang.startsWith(code.take(2)) ||
+                            label.contains(code) ||
+                            // common names
+                            (code == "eng" && ("english" in label || lang.startsWith("en"))) ||
+                            (code == "hin" && ("hindi" in label || lang.startsWith("hi"))) ||
+                            (code == "jpn" && ("japan" in label || "japanese" in label || lang.startsWith("ja")))
+                    }
+                }
                 .map { index ->
                     parameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, true)
@@ -1576,6 +1596,7 @@ internal fun audioTrackSelections(
                         .build()
                 }
         }
+}
 
 
 /** One parameters object per text track in [tracks] — see [addAllTextTrackSelections]. */

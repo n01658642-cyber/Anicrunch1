@@ -1073,6 +1073,16 @@ object SettingsStore {
     private val _preferredAudioLanguage = MutableStateFlow(PreferredAudioLanguage.AUTOMATIC)
     val preferredAudioLanguage = _preferredAudioLanguage.asStateFlow()
 
+    /**
+     * Languages the downloader should keep offline (e.g. English + Hindi).
+     * Empty → keep every audio track the source offers (previous behaviour after multi-audio fix).
+     * Codes match [PreferredAudioLanguage.storedValue] (eng, hin, jpn, …).
+     */
+    private val _downloadAudioLanguages = MutableStateFlow(
+        setOf(PreferredAudioLanguage.ENGLISH.storedValue, PreferredAudioLanguage.HINDI.storedValue),
+    )
+    val downloadAudioLanguages = _downloadAudioLanguages.asStateFlow()
+
     private val _preferredSubtitleLanguage = MutableStateFlow(PreferredSubtitleLanguage.AUTOMATIC)
     val preferredSubtitleLanguage = _preferredSubtitleLanguage.asStateFlow()
 
@@ -1528,6 +1538,22 @@ object SettingsStore {
     fun setPreferredAudioLanguage(value: PreferredAudioLanguage) {
         _preferredAudioLanguage.value = value
         scope.launch { store.edit { it[PREFERRED_AUDIO_LANGUAGE] = value.storedValue } }
+    }
+
+    fun setDownloadAudioLanguages(codes: Set<String>) {
+        val cleaned = codes.map { it.trim().lowercase() }.filter { it.isNotEmpty() }.toSet()
+        _downloadAudioLanguages.value = cleaned
+        scope.launch {
+            store.edit { it[DOWNLOAD_AUDIO_LANGUAGES] = cleaned.sorted().joinToString(",") }
+        }
+    }
+
+    fun toggleDownloadAudioLanguage(code: String) {
+        val c = code.trim().lowercase()
+        if (c.isEmpty()) return
+        val next = _downloadAudioLanguages.value.toMutableSet()
+        if (!next.add(c)) next.remove(c)
+        setDownloadAudioLanguages(next)
     }
 
     fun setPreferredSubtitleLanguage(value: PreferredSubtitleLanguage) {

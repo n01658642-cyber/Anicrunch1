@@ -31,6 +31,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -66,6 +68,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -353,6 +356,7 @@ fun SettingsScreen(
     val autoSync by SettingsStore.autoSyncAniList.collectAsState()
     val watchedThresholdPercent by SettingsStore.watchedThresholdPercent.collectAsState()
     val preferDub by SettingsStore.preferDub.collectAsState()
+    val downloadAudioLanguages by SettingsStore.downloadAudioLanguages.collectAsState()
     val defaultQuality by SettingsStore.defaultQuality.collectAsState()
     val playbackBufferSize by SettingsStore.playbackBufferSize.collectAsState()
     val videoCacheSize by SettingsStore.videoCacheSize.collectAsState()
@@ -2266,6 +2270,46 @@ fun SettingsScreen(
                         checked = preferDub,
                         onCheckedChange = SettingsStore::setPreferDub,
                     )
+                }
+                item(key = "Languages to download") {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                        Text(
+                            "Languages to download",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface,
+                        )
+                        Text(
+                            "Keep these audio tracks offline when a source offers them. Pick more than one (e.g. English + Hindi) to switch offline.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
+                        )
+                        val choices = listOf(
+                            PreferredAudioLanguage.ENGLISH,
+                            PreferredAudioLanguage.HINDI,
+                            PreferredAudioLanguage.JAPANESE,
+                            PreferredAudioLanguage.TAMIL,
+                            PreferredAudioLanguage.TELUGU,
+                            PreferredAudioLanguage.BENGALI,
+                            PreferredAudioLanguage.KOREAN,
+                            PreferredAudioLanguage.SPANISH,
+                        )
+                        choices.chunked(3).forEach { row ->
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(bottom = 8.dp),
+                            ) {
+                                row.forEach { lang ->
+                                    val on = lang.storedValue in downloadAudioLanguages
+                                    FilterChip(
+                                        selected = on,
+                                        onClick = { SettingsStore.toggleDownloadAudioLanguage(lang.storedValue) },
+                                        label = { Text(lang.label) },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
                 // Not inside the phone-only block below: a television has no status bar of its own
                 // to read the time off, so this is the only clock a viewer on one ever gets.

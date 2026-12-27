@@ -596,20 +596,81 @@ fun DownloadedEpisodeScreen(
                             .background(Color(0xFF050505))
                             .statusBarsPadding(),
                     ) {
-                        // Video sits below the status bar at a true 16:9, not under the clock/icons.
+                        // Netflix-style length: ~38% of the screen, letterboxed 16:9 inside.
                         Box(
                             Modifier
                                 .fillMaxWidth()
-                                .aspectRatio(16f / 9f)
+                                .fillMaxHeight(0.38f)
+                                .background(Color.Black)
                                 .pointerInput(Unit) {
                                     detectVerticalDragGestures { _, dy ->
                                         if (dy < -40f) offlineLayout = "expanded"
                                     }
                                 },
+                            contentAlignment = Alignment.Center,
                         ) {
-                            playerBlock()
+                            Box(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .aspectRatio(16f / 9f)
+                                    .align(Alignment.Center),
+                            ) {
+                                playerBlock()
+                            }
                         }
                         var showAllEpisodes by remember { mutableStateOf(false) }
+                        val languageSiblings = remember(currentDownloadId, offlineLibrary) {
+                            val meta = playable?.metadata ?: return@remember emptyList()
+                            offlineLibrary
+                                .filter {
+                                    it.isPlayable &&
+                                        it.metadata.anilistId == meta.anilistId &&
+                                        it.metadata.episodeNumber.trim() == meta.episodeNumber.trim()
+                                }
+                                .distinctBy { it.metadata.category.lowercase() }
+                        }
+                        if (languageSiblings.size > 1) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                languageSiblings.forEach { sib ->
+                                    val selected = sib.id == currentDownloadId
+                                    val label = when (sib.metadata.category.lowercase()) {
+                                        "dub" -> "DUB"
+                                        "sub" -> "SUB"
+                                        else -> sib.metadata.category.uppercase()
+                                    }
+                                    Text(
+                                        label,
+                                        color = if (selected) Color.Black else Color.White,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 13.sp,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .background(if (selected) Color.White else Color(0xFF2A2A2A))
+                                            .clickable { if (!selected) switchTo(sib) }
+                                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                                    )
+                                }
+                            }
+                        } else {
+                            playable?.metadata?.let { meta ->
+                                val label = when (meta.category.lowercase()) {
+                                    "dub" -> "Downloaded audio: DUB"
+                                    "sub" -> "Downloaded audio: SUB"
+                                    else -> "Downloaded audio: ${meta.category.uppercase()}"
+                                }
+                                Text(
+                                    label,
+                                    color = Color.White.copy(alpha = 0.65f),
+                                    fontSize = 12.sp,
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
                         OfflineCrunchyrollPanel(
                             metadata = metadata,
                             description = seriesDescription,
@@ -882,7 +943,7 @@ private fun OfflineCrunchyrollPanel(
                 )
             }
             Text(
-                text = "Downloaded · $categoryLabel",
+                text = "Downloaded · $categoryLabel  ·  switch audio in player if multi-track",
                 color = Color.White.copy(alpha = 0.55f),
                 style = MaterialTheme.typography.labelMedium,
                 modifier = Modifier.padding(top = 4.dp),
